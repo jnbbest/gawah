@@ -178,7 +178,7 @@ group("automatic charges", () => {
     expect(applied).toHaveLength(1);
     expect(applied[0]).toMatchObject({ actorId: null, actorName: "Agreed rules" });
     expect(describe(applied[0]!)).toBe(
-      "joined ₹6,000 of unpaid interest, due 1 Feb 2026, to the loan: ₹6,00,000 + ₹6,000 = ₹6,06,000; added ₹60, the interest on ₹6,000 overdue for the month ending 1 Mar 2026",
+      "counted 1 Feb 2026 as missed and joined its ₹6,000 of unpaid interest to the loan: ₹6,00,000 + ₹6,000 = ₹6,06,000",
     );
     expect(findBrokenEntry(entries)).toBeNull();
   });
@@ -187,7 +187,7 @@ group("automatic charges", () => {
     await openLoan(db, 1, "2026-03-10");
     await answerPayment(db, lender, 1, seq, "confirm", "", "2026-03-10");
     const { entries, book } = await openLoan(db, 1, "2026-03-10");
-    expect(describe(entries.at(-1)!)).toBe("took back ₹60 of interest on overdue money; took ₹6,000 of unpaid interest back out of the loan; worked the charges out again from the confirmed payments");
+    expect(describe(entries.at(-1)!)).toBe("took ₹6,000 of unpaid interest back out of the loan; worked the charges out again from the confirmed payments");
     expect(book.charged.size).toBe(0);
     expect(positionOn(book, "2026-03-10")!.dueNow).toBe(6_000_00);
   });
@@ -201,6 +201,23 @@ test("a loan written down two years late adds one rules entry for each answer", 
   const before = (await readHistory(db)).length;
   await answerPayment(db, lender, 1, await mark(borrower, 6000, "2026-02-01", "2028-01-01"), "confirm", "", "2028-01-01");
   expect((await readHistory(db)).length - before).toBe(3);
+});
+
+test("a payment can be for any month that was still open when it was paid", async () => {
+  await start();
+  const give = (month: string | null, paidOn: string, kind: "instalment" | "prepayment" = "instalment") =>
+    markPayment(db, borrower, 1, { amount: 6_000_00, paidOn, kind, month, note: "" }, "2026-03-20", true);
+  expect(await give("2026-02-01", "2026-03-04")).toMatchObject(problem("already counted as missed"));
+  expect(await give("2026-02-15", "2026-02-15")).toMatchObject(problem("Choose what the payment is for"));
+  expect(await give("2026-04-01", "2026-03-20", "prepayment")).toMatchObject(problem("Choose what the payment is for"));
+  expect(await give("2026-04-01", "2026-03-20")).toEqual({ ok: true });
+  // Paid in time, but written down only after the month had counted as missed.
+  expect(await give("2026-02-01", "2026-03-03")).toEqual({ ok: true });
+  const { book } = await openLoan(db, 1, "2026-03-20");
+  for (const { seq } of book.payments) await answerPayment(db, lender, 1, seq, "confirm", "", "2026-03-20");
+  const after = await openLoan(db, 1, "2026-03-20");
+  expect(positionOn(after.book, "2026-03-20")).toMatchObject({ dueNow: 6_000_00, credit: 6_000_00, balance: 6_06_000_00 });
+  expect(after.entries.map(describe)).toContain("marked a ₹6,000 payment dated 20 Mar 2026 for the 1 Apr 2026 instalment");
 });
 
 test("the rules never step back a day around midnight", async () => {
@@ -231,11 +248,17 @@ group("a loan that began earlier", () => {
     // February and March paid on time, April and May missed. April's grace period ends on 1 May.
     const book = await agree([paid("2026-03-01", 6000, 2), paid("2026-02-01", 6000, 1)], "2026-05-02");
     expect(book.payments.map((p) => [p.paidOn, p.status])).toEqual([["2026-02-01", "confirmed"], ["2026-03-01", "confirmed"]]);
-    // 6,00,000 + April's 6,000 + May's 6,000 + 60 on April's unpaid interest.
-    expect(positionOn(book, "2026-05-02")).toMatchObject({ balance: 6_12_060_00, dueNow: 12_060_00, late: 6_000_00 });
+    // 6,00,000 + April's 6,000 joined the loan. May's interest of 6,060 is open.
+    expect(positionOn(book, "2026-05-02")).toMatchObject({ balance: 6_12_060_00, dueNow: 6_060_00, late: 0 });
     const entries = await readHistory(db);
     expect(describe(entries.find((e) => e.action === "loan.accepted")!)).toContain("₹12,000 already paid: ₹6,000 on 1 Feb 2026, ₹6,000 on 1 Mar 2026");
     expect(findBrokenEntry(entries)).toBeNull();
+  });
+  test("a missed month in between stays missed, and later payments keep the months they were entered for", async () => {
+    const emi = { style: "emi" as const, givenOn: "2026-07-17", firstDueOn: "2026-08-17", instalments: 80, emi: 11_000_00 };
+    const book = await agree([paid("2026-08-17", 11_000, 1), paid("2026-10-13", 11_000, 3), paid("2026-11-20", 11_000, 4), paid("2026-12-16", 11_000, 5)], "2026-12-30", emi);
+    expect(positionOn(book, "2026-12-30")).toMatchObject({ balance: 5_85_828_29, dueNow: 0 });
+    expect(book.payments.map((p) => p.month)).toEqual(["2026-08-17", "2026-10-17", "2026-11-17", "2026-12-17"]);
   });
   test("it ends the same as marking and confirming each payment", async () => {
     const book = await agree([paid("2026-02-20", 5000, 1), paid("2026-03-10", 1_00_000, null, "prepayment")], "2026-06-15");

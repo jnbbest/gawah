@@ -1,7 +1,7 @@
 /** Payments made before a loan was written down here. Both people agree to them together with the terms. */
 import { z } from "zod";
 import { isDay, showDay, type Day } from "./dates";
-import { firstTooLarge, runLoan, type Snapshot } from "./engine";
+import { firstTooLarge, instalmentDate, runLoan, type Payment, type Snapshot } from "./engine";
 import { showMoney } from "./money";
 import type { Terms } from "./terms";
 
@@ -20,12 +20,18 @@ type Checked = { ok: true; paid: PastPayment[]; position: Snapshot } | { ok: fal
 /** Payments made before the start keep the number of the entry that accepted them, plus their place in the list. */
 export const pastSeq = (accepted: number, index: number): number => Number(`${accepted}.${String(index + 1).padStart(3, "0")}`);
 
+/** The same payments with the due date of the instalment each was entered for. */
+export const asPayments = (terms: Terms, paid: PastPayment[], accepted: number): Payment[] =>
+  paid.map(({ month, paidOn, amount, kind }, index) => ({
+    seq: pastSeq(accepted, index), paidOn, amount, kind, month: month === null ? null : instalmentDate(terms, month),
+  }));
+
 /** Checks the payments in date order and works out where the loan stands today. */
 export function checkPast(terms: Terms, input: unknown, today: Day): Checked {
   const parsed = pastPayments.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the earlier payments." };
   const paid = parsed.data.toSorted((a, b) => (a.paidOn < b.paidOn ? -1 : a.paidOn > b.paidOn ? 1 : 0));
-  const payments = paid.map((p, index) => ({ ...p, seq: pastSeq(0, index) }));
+  const payments = asPayments(terms, paid, 0);
   const early = paid.find((p) => p.paidOn < terms.givenOn);
   if (early) return { ok: false, error: `The payment on ${showDay(early.paidOn)} is before the money was given.` };
   const future = paid.find((p) => p.paidOn > today);

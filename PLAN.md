@@ -25,9 +25,15 @@ Status: agreed on 2026-12-28 and built. Details settled while building are at th
 ## Missed payments and compounding
 **The rule**
 - **Paid within 30 days of the due date:** nothing extra. It is treated as if paid on time, though the history shows the real date.
-- **Still unpaid on day 31:** the unpaid interest joins the loan balance, counted from the missed due date. Every later month's interest is worked out on the new, larger balance.
-- The unpaid loan part of the instalment is already in the balance, so it simply keeps earning normal interest. This replaces the earlier separate late interest, so nothing is charged twice.
-- If more months are missed, each month's unpaid interest joins after its own 30 days.
+- **Still unpaid on day 31:** the month counts as missed. Its unpaid interest joins the loan from the due date, and later interest is worked out on the larger loan. The unpaid loan part simply stays in the loan.
+- A missed month is not asked for again. The EMI stays the same and the loan runs longer.
+- Each payment belongs to the month the payer chooses, so a payment for October counts for October even if September was missed.
+
+**Example: a month missed in between** (₹6,00,000 at 12% a year, EMI ₹11,000)
+- August is paid: ₹6,000 interest and ₹5,000 of the loan, leaving ₹5,95,000.
+- September is missed: its ₹5,950 interest joins the loan, which becomes ₹6,00,950.
+- October is paid: ₹6,009.50 interest and ₹4,990.50 of the loan, leaving ₹5,95,959.50.
+- After November and December are paid, ₹5,85,828.29 is left and nothing is overdue. The loan ends two months later than planned.
 
 **Example: part paid** (₹6,00,000 at 12% a year, so 1% a month)
 - ₹6,000 interest is due and ₹5,000 is paid. The payment goes to interest first, leaving ₹1,000 unpaid.
@@ -40,10 +46,12 @@ Status: agreed on 2026-12-28 and built. Details settled while building are at th
 - Without compounding it would be ₹6,18,000, so compounding adds ₹180.60.
 
 **Details**
-- **Order of payment:** the oldest instalment is finished first, as banks do: its late fee, then its interest, then its loan part. Only then does money go to the next instalment. A full instalment paid within its grace period therefore never costs extra. Part payments are allowed, and only interest still unpaid joins the balance.
-- **Late fees** stay separate. They never join the balance or earn interest.
+- **Order of payment:** the chosen month first, its interest before its loan part. Anything beyond it goes to the oldest other open month, then to late fees and other leftovers of missed months, then to the next month. Part payments are allowed, and only interest still unpaid joins the loan.
+- **Late fees** stay separate. They never join the loan or earn interest, and paying one never makes an instalment short.
 - **Dates:** the date paid is what counts, not the date confirmed. If a payment made in time is confirmed after day 30, the app reverses the added interest with a new history entry.
-- **Catching up:** the missed instalment stays overdue and the normal instalment does not change. Paying everything overdue, with the extra interest, puts the loan back on schedule. Anything left over is due with the last instalment, unless both agree new terms.
+- **Making up for a missed month:** pay extra with "Lower or close the loan". It lowers the loan from that day, and the early-payment charge does not apply to missed money.
+- **Missing the last date:** there is no later instalment, so everything left stays due and earns interest each month until it is paid.
+- **An EMI too small to ever repay the loan after a missed month:** whatever is left falls due on the original last date.
 - **Holiday period with interest counting:** each month's interest joins the balance straight away, as no payment was due.
 - **What people see:** a warning before day 31 showing the extra cost, then an automatic history entry with the old balance, amount added, new balance and the sum.
 - **At agreement time:** both see this rule in plain words with an example from their own loan, and can switch compounding off.
@@ -76,12 +84,12 @@ Status: agreed on 2026-12-28 and built. Details settled while building are at th
 
 ## Details settled while building
 - **First monthly date:** 1 to 45 days after the money is given, and that first period counts as one month. Use holiday months to start later.
-- **When extra interest appears:** if a monthly date falls inside the grace period, that month's extra interest is added on the day the grace period ends.
-- **Compounding switched off:** unpaid interest earns nothing, but the unpaid loan part still earns normal interest.
+- **Months inside the grace period:** if a monthly date falls inside it, that month is worked out again once the earlier one counts as missed.
+- **Compounding switched off:** the unpaid interest of a missed month stays due but earns nothing. The unpaid loan part still earns normal interest.
 - **One payment at the end:** interest is counted each month on the loan amount and does not compound before the due date, because nothing was missed.
-- **Paying more than is due:** the payer chooses to keep the rest for the next instalment or to lower the loan now.
+- **Paying more than is due:** the payer chooses a month, and the rest is kept for the next one, or chooses to lower the loan now.
 - **Paying everything:** the loan closes only when the payer chooses to use the money to lower or close it. Money kept for later instalments never closes the loan and never costs an early-payment charge. The app asks when the amount would be enough to close.
-- **Late money and closing:** interest on overdue money is counted only on monthly dates, so settling it the day before saves that month, whether or not the loan is closed too.
+- **Overdue after the last date:** interest is counted only on monthly dates, so paying the day before saves that month.
 - **Chosen EMI:** it stays exactly as typed. Paise left over from rounding join the last payment.
 - **Same money marked twice:** the app asks when the same amount is already recorded within 5 days.
 - **Late fee:** the full fee applies if any part of the instalment is unpaid after the grace period, even ₹1.
@@ -90,7 +98,6 @@ Status: agreed on 2026-12-28 and built. Details settled while building are at th
 - **Loan date:** within the last 10 years or the next year.
 - **Unwanted reset link:** the person it is for sees a warning and can cancel it.
 - **Closing early:** the month in progress is charged in full, unless it started that day.
-- **Late fee:** only for an instalment with planned money unpaid, never for leftover extra interest alone.
 - **Changing terms:** everything unpaid, including late fees, moves to the new terms from the day they are accepted. Interest for the unfinished month is not added. If the money has not been given yet, the day it is given stays the same.
 - **Several loans:** the same two people can have any number of loans, with the same lender and borrower. Each has its own name, terms, payments, late charges and changes. The lender writes the first terms of each. They share one history and one download. A payment that looks the same as one on another loan is questioned.
 - **Calling off a loan:** before it starts, the person who suggested it can withdraw it and the other can decline it. It stays in the history.

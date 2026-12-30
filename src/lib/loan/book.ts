@@ -5,7 +5,7 @@
 import type { HistoryEntry } from "../history";
 import { addDays, addMonths, type Day } from "./dates";
 import { runLoan, unpaidOn, type Change, type Due, type Payment, type Snapshot } from "./engine";
-import { pastSeq, type PastPayment } from "./past";
+import { asPayments, type PastPayment } from "./past";
 import type { Terms } from "./terms";
 
 export type PaymentStatus = "waiting" | "confirmed" | "rejected" | "withdrawn" | "cancelled";
@@ -15,6 +15,8 @@ export type BookPayment = {
   amount: number;
   paidOn: Day;
   kind: "instalment" | "prepayment";
+  /** The due date of the instalment it was for, if one was chosen. */
+  month: Day | null;
   note: string;
   byId: string;
   byName: string;
@@ -99,8 +101,8 @@ function openBook(number: number, entries: HistoryEntry[]): Book {
           const { terms, paid, byId, byName } = book.proposal;
           book.loan = { terms, acceptedAt: at };
           // Accepting the terms confirms the payments listed with them.
-          book.payments = paid.map((p, index) => ({
-            seq: pastSeq(seq, index), amount: p.amount, paidOn: p.paidOn, kind: p.kind, note: "Paid before this record began", byId, byName,
+          book.payments = asPayments(terms, paid, seq).map((p) => ({
+            seq: p.seq, amount: p.amount, paidOn: p.paidOn, kind: p.kind, month: p.month ?? null, note: "Paid before this record began", byId, byName,
             markedAt: at, status: "confirmed", reason: "", cancelAskedBy: null, cancelReason: "",
           }));
         }
@@ -122,7 +124,7 @@ function openBook(number: number, entries: HistoryEntry[]): Book {
         break;
       case "payment.marked":
         book.payments.push({
-          seq, amount: d.amount, paidOn: d.paidOn, kind: d.kind, note: d.note, ...by,
+          seq, amount: d.amount, paidOn: d.paidOn, kind: d.kind, month: d.month ?? null, note: d.note, ...by,
           markedAt: at, status: "waiting", reason: "", cancelAskedBy: null, cancelReason: "",
         });
         break;
@@ -167,16 +169,15 @@ export function positionOn(book: Book, day: Day, extra: Payment[] = []): Snapsho
 
 const owed = (s: Snapshot | null) => (s ? s.balance + s.fees - s.credit : 0);
 
-/** What letting a grace period end would cost, found by running the loan both ways. */
+/** What missing an open month would add by its next monthly date, found by running the loan both ways. */
 export function costOfWaiting(book: Book, position: Snapshot, due: Due): { pay: number; by: Day; extra: number } {
-  // Instalments from before a change of terms are settled: their unpaid part moved into the new loan.
-  const pay = position.dues.filter((d) => !d.settledOn && d.dueOn <= due.dueOn).reduce((sum, d) => sum + unpaidOn(d), 0);
+  const pay = unpaidOn(due);
   const by = addDays(due.lateFrom, -1);
   // Interest shows up on a monthly date, so look on the first one after the grace period if none has passed yet.
   let month = 0;
   while (addMonths(position.terms.firstDueOn, month) <= due.dueOn) month++;
   const nextMonth = addMonths(position.terms.firstDueOn, month);
   const day = nextMonth > due.lateFrom ? nextMonth : due.lateFrom;
-  const paid = positionOn(book, day, [{ seq: Number.MAX_SAFE_INTEGER, paidOn: by, amount: pay, kind: "instalment" }]);
+  const paid = positionOn(book, day, [{ seq: Number.MAX_SAFE_INTEGER, paidOn: by, amount: pay, kind: "instalment", month: due.dueOn }]);
   return { pay, by, extra: Math.max(0, owed(positionOn(book, day)) - owed(paid) - pay) };
 }

@@ -83,7 +83,7 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
     // The loan began 70 days ago, so earlier payments can be listed.
     const paidCount = asha.getByLabel("How many instalments are already paid?");
     await expect(paidCount).toHaveValue("0");
-    await expect(asha.getByText(/months? (is|are) not fully paid/)).toBeVisible();
+    await expect(asha.getByText(/months? with something due/)).toBeVisible();
     await paidCount.fill("1");
     await asha.getByLabel("Date instalment 1 was paid").fill(addDays(today, -38));
     await expect(asha.getByText("₹50,000 in 1 payment.")).toBeVisible();
@@ -91,6 +91,15 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
     await expect(asha.getByText("Enter the date of each payment.")).toBeVisible();
     await clean(asha, "02d-past");
     await press(asha, "Remove extra payment 1");
+    // Paying only the second instalment leaves the first one missed.
+    const second = asha.getByRole("checkbox", { name: new RegExp(`^${showDay(addMonths(addDays(today, -40), 1))}`) });
+    if (await second.count()) {
+      await paidCount.fill("0");
+      await second.check();
+      await expect(asha.getByText("Its unpaid interest joined the loan: ₹6,00,000 + ₹6,000 = ₹6,06,000.", { exact: false })).toBeVisible();
+      await clean(asha, "02f-missed-between");
+      await paidCount.fill("1");
+    }
     // Corrections survive retyping the count, and the list survives a visit to another repayment style.
     await paidCount.fill("");
     await paidCount.fill("2");
@@ -172,7 +181,7 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
     const secondMonthEnded = addMonths(addDays(today, -40), 1) <= today;
     const balance = secondMonthEnded ? "₹6,12,160" : "₹6,06,100";
     await heading(asha, `Ravi owes ${balance}`);
-    await expect(asha.getByText(/joined ₹6,000 of unpaid interest/)).toBeVisible();
+    await expect(asha.getByText(/joined its ₹6,000 of unpaid interest/)).toBeVisible();
     await expect(asha.getByText("added a ₹100 late fee", { exact: false }).first()).toBeVisible();
     await clean(asha, "06-late");
     const remind = await asha.getByRole("link", { name: "Remind on WhatsApp" }).getAttribute("href");
@@ -183,12 +192,14 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
     await ravi.goto("/");
     await ravi.getByLabel("Amount").fill("6000");
     await ravi.getByLabel("Date it was paid").fill(addDays(today, -35));
+    await ravi.getByLabel("What it is for").selectOption(addDays(today, -40));
     await ravi.getByLabel("Note").fill("UPI 1234");
     await press(ravi, "Mark payment");
     await expect(ravi.getByText("Waiting for Asha to confirm.", { exact: false })).toBeVisible();
     // Marking the same money again is questioned.
     await ravi.getByLabel("Amount").fill("6000");
     await ravi.getByLabel("Date it was paid").fill(addDays(today, -35));
+    await ravi.getByLabel("What it is for").selectOption(addDays(today, -40));
     await press(ravi, "Mark payment");
     await expect(ravi.getByText("is already recorded, marked by Ravi", { exact: false })).toBeVisible();
     await expect(ravi.getByText("This is a different payment, not the same one again.")).toBeVisible();
@@ -269,7 +280,7 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
   await test.step("the borrower closes the loan early", async () => {
     const text = await ravi.getByText(/Closing the whole loan today takes/).innerText();
     await ravi.getByLabel("Amount").fill(/₹([\d,.]+\d)/.exec(text)![1]!);
-    await ravi.getByLabel("If it is more than what is due").selectOption("prepayment");
+    await ravi.getByLabel("What it is for").selectOption("lower");
     await press(ravi, "Mark payment");
     await expect(ravi.getByText("1 payment needs an answer")).toBeVisible();
     await asha.goto("/");

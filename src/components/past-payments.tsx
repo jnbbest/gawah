@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { isDay, showDay, type Day } from "@/lib/loan/dates";
-import { previewPlan, runLoan } from "@/lib/loan/engine";
+import { instalmentAfter, instalmentDate, previewPlan, runLoan } from "@/lib/loan/engine";
 import { plainDigits, readMoney, showMoney } from "@/lib/loan/money";
-import { checkPast, type PastPayment } from "@/lib/loan/past";
+import { asPayments, checkPast, type PastPayment } from "@/lib/loan/past";
 import type { Terms } from "@/lib/loan/terms";
 import { PastPosition } from "./past-view";
 
@@ -18,18 +18,23 @@ const AS_PLANNED: Edit = { paidOn: null, amount: null };
 type Row = { month: number; dueOn: Day; total: number };
 
 /**
- * The instalments that have fallen due, with the amounts they had once early payments are counted.
- * Early payments change later instalments, which changes what "paid as planned" means, so it settles in a few rounds.
+ * The instalments that have fallen due, with the amounts they had once payments and missed months are counted.
+ * These change later instalments, which changes what "paid as planned" means, so it settles in a few rounds.
  */
 function dueRows(terms: Terms, today: Day, list: (rows: Row[]) => PastPayment[]): Row[] {
-  const planned = previewPlan(terms).filter((r) => r.total > 0 && r.dueOn <= today).map((r, i) => ({ month: i + 1, dueOn: r.dueOn, total: r.total }));
-  let rows = planned;
+  const first = instalmentDate(terms, 1);
+  let rows: Row[] = previewPlan(terms).filter((r) => r.total > 0 && r.dueOn <= today).map((r, i) => ({ month: i + 1, dueOn: r.dueOn, total: r.total }));
   for (let round = 0; round < 5; round++) {
-    const paid = list(rows).filter((p) => isDay(p.paidOn) && p.amount > 0);
-    if (!paid.some((p) => p.kind === "prepayment")) return planned;
-    const { dues } = runLoan(terms, paid.toSorted((a, b) => (a.paidOn < b.paidOn ? -1 : 1)).map((p, seq) => ({ ...p, seq })), [], today);
-    const totals = new Map(dues.map((d) => [d.dueOn, d.principal + d.interest]));
-    const next = planned.flatMap((r) => { const total = totals.get(r.dueOn) ?? 0; return total > 0 ? [{ ...r, total }] : []; });
+    const paid = list(rows).filter((p) => isDay(p.paidOn) && p.amount > 0).toSorted((a, b) => (a.paidOn < b.paidOn ? -1 : 1));
+    const { dues, pastEnd } = runLoan(terms, asPayments(terms, paid, 0), [], today);
+    // Once the last date was missed, later months only add interest. They are not instalments.
+    const end = pastEnd ? dues.findLast((d) => d.principal > 0)?.dueOn : undefined;
+    const totals = new Map(dues.filter((d) => !end || d.dueOn <= end).map((d) => [d.dueOn, d.principal + d.interest]));
+    const next: Row[] = [];
+    for (let month = 1, dueOn = first; dueOn <= today; dueOn = instalmentAfter(terms, dueOn), month++) {
+      const total = totals.get(dueOn) ?? 0;
+      if (total > 0) next.push({ month, dueOn, total });
+    }
     if (JSON.stringify(next) === JSON.stringify(rows)) break;
     rows = next;
   }
@@ -69,8 +74,6 @@ export function PastPayments({ terms, today, start }: { terms: Terms | null; tod
   const checked = checkPast(terms, paid, today);
   const dropped = [...ticked].filter((month) => !due.some((r) => r.month === month)).length;
   const paidCount = ticked.size - dropped;
-  const lastTicked = due.findLast((r) => ticked.has(r.month));
-  const skipped = due.find((r) => !ticked.has(r.month) && lastTicked && r.month < lastTicked.month);
 
   const setMonth = (month: number, edit: Edit) => setEdits({ ...edits, [month]: edit });
   const tick = (month: number, on: boolean) => {
@@ -92,7 +95,7 @@ export function PastPayments({ terms, today, start }: { terms: Terms | null; tod
       <legend className="px-1 font-semibold">Payments already made</legend>
       <input type="hidden" name="paid" value={JSON.stringify(paid)} />
       <p className="text-muted">
-        This loan began on {showDay(terms.givenOn)}, and {due.length === 1 ? "1 instalment has" : `${due.length} instalments have`} fallen due since. Enter what was paid, and the rest is counted as missed.
+        This loan began on {showDay(terms.givenOn)}, and {due.length === 1 ? "1 instalment has" : `${due.length} instalments have`} fallen due since. Tick the months that were paid. A month still unpaid after its {terms.graceDays} grace days counts as missed, and its interest joins the loan.
       </p>
       {due.length > 0 && (
         <>
@@ -129,11 +132,6 @@ export function PastPayments({ terms, today, start }: { terms: Terms | null; tod
               );
             })}
           </ul>
-          {skipped && (
-            <p className="mt-3 text-sm text-muted">
-              {showDay(skipped.dueOn)} was missed, so the next payment covers it first. Each later payment then settles an earlier month, and the latest months are the ones left unpaid.
-            </p>
-          )}
         </>
       )}
       {dropped > 0 && (

@@ -12,7 +12,8 @@ const base: Terms = {
 };
 const emiLoan: Terms = { ...base, amount: 1_00_000_00, style: "emi" };
 let seq = 0;
-const pay = (paidOn: string, rupees: number, kind: Payment["kind"] = "instalment"): Payment => ({ seq: ++seq, paidOn, amount: Math.round(rupees * 100), kind });
+const pay = (paidOn: string, rupees: number, kind: Payment["kind"] = "instalment", month: string | null = null): Payment => ({ seq: ++seq, paidOn, amount: Math.round(rupees * 100), kind, month });
+const forMonth = (month: string, rupees: number, paidOn = month) => pay(paidOn, rupees, "instalment", month);
 const total = <T,>(items: T[], of: (item: T) => number) => items.reduce((t, i) => t + of(i), 0);
 
 describe("months and EMI", () => {
@@ -173,7 +174,6 @@ describe("missed payments", () => {
     const late = february("2026-03-04", "2026-03-10");
     expect(late.charges.map((c) => [c.type, c.on, c.amount])).toEqual([
       ["interest_joined", "2026-03-04", 6_000_00],
-      ["extra_interest", "2026-03-04", 60_00],
     ]);
   });
   test.each([30, 45, 60, 90])("a full instalment on the last of %i grace days never costs extra", (graceDays) => {
@@ -182,85 +182,108 @@ describe("missed payments", () => {
     const end = runLoan(terms, plan.map((r) => pay(addDays(r.dueOn, graceDays), r.total / 100)), [], "2028-01-01");
     expect(end).toMatchObject({ closed: true, credit: 0, charges: [] });
   });
-  test("a real case: September missed, then 11,000 each month", () => {
-    const terms: Terms = { ...emiLoan, amount: 6_00_000_00, givenOn: "2026-07-17", firstDueOn: "2026-08-17", instalments: 80, emi: 11_000_00 };
-    const paid = ["2026-08-17", "2026-10-13", "2026-11-20", "2026-12-16"].map((on) => pay(on, 11_000));
-    const s = runLoan(terms, paid, [], "2026-12-30");
-    // October was settled only on 20 November: 1% of 11,000. That 110 then stayed unpaid too: 1% of 110.
-    expect(s).toMatchObject({ balance: 5_85_606_08, dueNow: 11_111_10 });
-    expect(s.charges.filter((c) => c.type === "extra_interest").map((c) => c.amount)).toEqual([110_00, 1_10]);
+  const real: Terms = { ...emiLoan, amount: 6_00_000_00, givenOn: "2026-07-17", firstDueOn: "2026-08-17", instalments: 80, emi: 11_000_00 };
+  const realPaid = [["2026-08-17", "2026-08-17"], ["2026-10-17", "2026-10-13"], ["2026-11-17", "2026-11-20"], ["2026-12-17", "2026-12-16"]].map(([month, on]) => forMonth(month!, 11_000, on));
+  test("a real case: September missed, so its interest joins the loan and later payments keep their months", () => {
+    const s = runLoan(real, realPaid, [], "2026-12-30");
+    expect(s).toMatchObject({ balance: 5_85_828_29, dueNow: 0, late: 0, credit: 0 });
+    expect(s.charges).toMatchObject([{ type: "interest_joined", dueOn: "2026-09-17", before: 5_95_000_00, amount: 5_950_00 }]);
+    expect(s.dues.map((d) => d.interest)).toEqual([6_000_00, 5_950_00, 6_009_50, 5_959_60, 5_909_19]);
+    expect(s.upcoming[0]).toMatchObject({ dueOn: "2027-01-17", total: 11_000_00 });
+    expect(s.upcoming.at(-1)).toMatchObject({ dueOn: "2033-05-17", total: 4_748_30, balance: 0 });
+  });
+  test("the last day before a month counts as missed changes nothing, whatever was paid for later months", () => {
+    const before = runLoan(real, realPaid, [], "2026-10-17");
+    expect(before.charges).toEqual([]);
+    expect(before.dueNow).toBe(11_000_00);
+    expect(runLoan(real, realPaid, [], "2026-10-18")).toMatchObject({ dueNow: 0, balance: 6_00_950_00 + 6_009_50 - 11_000_00 });
+  });
+  test("making up a missed month lowers the loan from that day, without a charge for paying early", () => {
+    const terms = { ...real, prepayCharge: 200 };
+    const s = runLoan(terms, [...realPaid, pay("2026-12-20", 11_000, "prepayment")], [], "2026-12-30");
+    expect(s.balance).toBe(5_85_828_29 - 11_000_00);
+    expect(s.charges.filter((c) => c.type === "prepay_charge")).toEqual([]);
+    const more = runLoan(terms, [...realPaid, pay("2026-12-20", 21_200, "prepayment")], [], "2026-12-30");
+    expect(more.charges.find((c) => c.type === "prepay_charge")).toMatchObject({ amount: 200_00, before: 10_000_00 });
   });
   test("the agreed example: part of the interest unpaid", () => {
     const s = runLoan(base, [pay("2026-02-01", 5000)], [], "2026-03-04");
-    expect(s.charges[0]).toMatchObject({ type: "interest_joined", amount: 1_000_00, before: 6_00_000_00 });
-    const march = s.dues.find((d) => d.dueOn === "2026-03-01")!;
-    expect(march.interest + march.extra).toBe(6_010_00);
+    expect(s.charges).toMatchObject([{ type: "interest_joined", amount: 1_000_00, before: 6_00_000_00 }]);
+    expect(s.dues.find((d) => d.dueOn === "2026-03-01")!.interest).toBe(6_010_00);
+    expect(s).toMatchObject({ dueNow: 6_010_00, balance: 6_01_000_00 + 6_010_00 });
   });
   test("the agreed example: nothing paid for three months", () => {
     const s = runLoan(base, [], [], "2026-05-02");
-    const owed = s.dues.slice(0, 3).map((d) => d.interest + d.extra);
-    expect(owed).toEqual([6_000_00, 6_060_00, 6_120_60]);
-    expect(s.charges.filter((c) => c.type === "interest_joined").map((c) => c.before + c.amount)).toEqual([6_06_000_00, 6_12_060_00, 6_18_180_60]);
-    expect(6_00_000_00 + total(owed, (x) => x)).toBe(6_18_180_60);
+    expect(s.dues.slice(0, 3).map((d) => d.interest)).toEqual([6_000_00, 6_060_00, 6_120_60]);
+    expect(s.charges.map((c) => c.before + c.amount)).toEqual([6_06_000_00, 6_12_060_00, 6_18_180_60]);
+    expect(s.dueNow).toBe(6_181_81);
   });
-  test("without compounding, unpaid interest does not earn interest", () => {
+  test("without compounding, unpaid interest stays due and earns nothing, but the loan part still does", () => {
     const s = runLoan({ ...base, compound: false }, [], [], "2026-05-02");
-    expect(s.dues.slice(0, 3).map((d) => d.interest + d.extra)).toEqual([6_000_00, 6_000_00, 6_000_00]);
-    expect(s.charges).toEqual([]);
-  });
-  test("the unpaid loan part keeps earning interest either way", () => {
-    const missed = 8_884_88;
-    const joined = runLoan(emiLoan, [], [], "2026-03-04").dues.find((d) => d.dueOn === "2026-03-01")!;
-    expect(joined.extra).toBe(Math.round(missed / 100));
-    const simple = runLoan({ ...emiLoan, compound: false }, [], [], "2026-03-04").dues.find((d) => d.dueOn === "2026-03-01")!;
-    expect(simple.extra).toBe(Math.round((missed - 1_000_00) / 100));
+    expect(s.dues.map((d) => d.interest)).toEqual(Array(4).fill(6_000_00));
+    expect(s).toMatchObject({ charges: [], dueNow: 24_000_00, late: 18_000_00 });
+    const simple = runLoan({ ...emiLoan, compound: false }, [], [], "2026-03-04");
+    expect(simple.dues.map((d) => d.interest)).toEqual([1_000_00, 1_000_00]);
+    const joined = runLoan(emiLoan, [], [], "2026-03-04");
+    expect(joined.dues.map((d) => d.interest)).toEqual([1_000_00, 1_010_00]);
   });
   test("an overdue balance equals the same loan worked out month by month", () => {
     // Independent check: the whole balance simply grows by 1% a month when nothing is paid.
     let balance = 1_00_000_00;
     for (let i = 0; i < 6; i++) balance += Math.round(balance / 100);
-    const s = runLoan(emiLoan, [], [], "2026-08-01");
-    // July's instalment is still inside its grace period, so its extra month is not added yet.
-    expect(Math.abs(runLoan({ ...emiLoan, graceDays: 0 }, [], [], "2026-07-02").balance - balance)).toBeLessThanOrEqual(6);
-    expect(s.closed).toBe(false);
+    expect(runLoan({ ...emiLoan, graceDays: 0 }, [], [], "2026-07-02").balance).toBe(balance);
   });
-  test("catching up in full returns to the original plan", () => {
-    const s = runLoan(emiLoan, [], [], "2026-03-10");
-    const caughtUp = runLoan(emiLoan, [pay("2026-03-10", s.dueNow / 100)], [], "2026-03-10");
-    expect(caughtUp.dueNow).toBe(0);
-    expect(caughtUp.upcoming).toEqual(previewPlan(emiLoan).slice(2));
+  test("an EMI too small to ever repay after a missed month leaves the rest for the original last date", () => {
+    const terms = { ...emiLoan, yearlyRate: 3600, instalments: 360 };
+    const s = runLoan(terms, [], [], "2026-03-10");
+    expect(s.upcoming).toHaveLength(358);
+    expect(s.upcoming.at(-1)!.balance).toBe(0);
   });
   test("a late fee is added once, stays out of the balance and earns nothing", () => {
     const withFee = runLoan({ ...base, lateFee: 200_00 }, [], [], "2026-04-20");
     const without = runLoan(base, [], [], "2026-04-20");
     expect(withFee.fees).toBe(400_00);
     expect(withFee.balance).toBe(without.balance);
+    expect(withFee.dueNow).toBe(without.dueNow + 400_00);
     expect(withFee.charges.filter((c) => c.type === "late_fee")).toHaveLength(2);
   });
-  test("payments finish the oldest instalment first: fee, interest, then the loan", () => {
-    const s = runLoan({ ...emiLoan, lateFee: 200_00 }, [pay("2026-03-04", 1500)], [], "2026-03-04");
-    const [first, second] = s.dues;
-    expect(first).toMatchObject({ paidFee: 200_00, paidInterest: 1_000_00, paidPrincipal: 300_00 });
-    expect(second!.paidInterest).toBe(0);
+  test("a payment for no month in particular covers the oldest open instalment, then the next, and late fees last", () => {
+    const terms = { ...emiLoan, graceDays: 60, lateFee: 200_00 };
+    const s = runLoan(terms, [pay("2026-03-04", 10_000)], [], "2026-03-04");
+    expect(s.dues.map((d) => d.paidInterest + d.paidPrincipal)).toEqual([8_884_88, 1_115_12]);
+    // February was missed and has a fee. March's money still pays March in full, so March is not missed too.
+    const paid = [forMonth("2026-03-01", 8884.88, "2026-03-20")];
+    const later = runLoan({ ...emiLoan, lateFee: 200_00 }, paid, [], "2026-05-02");
+    expect(later.fees).toBe(400_00);
+    expect(later.dues.map((d) => d.fee)).toEqual([200_00, 0, 200_00, 0]);
+    expect(runLoan({ ...emiLoan, lateFee: 200_00 }, [...paid, pay("2026-03-25", 200)], [], "2026-03-30").fees).toBe(0);
   });
-  test("a longer grace period adds every month back to the due date", () => {
-    const s = runLoan({ ...base, graceDays: 60 }, [], [], "2026-04-03");
-    expect(s.charges.filter((c) => c.type === "extra_interest").map((c) => c.amount)).toEqual([60_00, 60_00]);
+  test("a payment for a later month waits for it, even while an earlier month is open", () => {
+    const early = runLoan(emiLoan, [forMonth("2026-03-01", 8884.88, "2026-02-20")], [], "2026-02-25");
+    expect(early).toMatchObject({ dueNow: 8_884_88, credit: 8_884_88 });
+    const s = runLoan(emiLoan, [forMonth("2026-03-01", 8884.88, "2026-02-20")], [], "2026-03-10");
+    expect(s).toMatchObject({ dueNow: 0, credit: 0 });
+    expect(s.dues.map((d) => d.missedPrincipal + d.missedInterest)).toEqual([8_884_88, 0]);
   });
-  test.each([0, 30, 60, 90])("%i grace days end at the same amounts once every grace period is over", (graceDays) => {
+  test("money beyond the chosen month goes to the other open month, then to the next", () => {
+    const s = runLoan({ ...emiLoan, graceDays: 60 }, [forMonth("2026-03-01", 20_000, "2026-03-05")], [], "2026-03-05");
+    expect(s).toMatchObject({ dueNow: 0, credit: 20_000_00 - 2 * 8_884_88 });
+  });
+  test.each([0, 30, 60, 90])("%i grace days end at the same loan once every grace period is over", (graceDays) => {
     const s = runLoan({ ...base, graceDays }, [], [], "2026-12-31");
-    // Months added separately are rounded separately, which can differ by a paisa.
-    for (const [i, amount] of [6_000_00, 6_060_00, 6_120_60, 6_181_81, 6_243_62].entries()) {
-      expect(Math.abs(s.dues[i]!.interest + s.dues[i]!.extra - amount)).toBeLessThanOrEqual(1);
-    }
+    expect(s.dues.slice(0, 5).map((d) => d.interest)).toEqual([6_000_00, 6_060_00, 6_120_60, 6_181_81, 6_243_62]);
   });
-  test("interest keeps being added after the last date if money is still owed", () => {
+  test("once the last date is missed, everything is due and earns interest each month until it is paid", () => {
     const short = { ...emiLoan, instalments: 1 };
     const s = runLoan(short, [], [], "2026-06-01");
-    expect(s.closed).toBe(false);
-    expect(s.dues.length).toBe(5);
-    const done = runLoan(short, [pay("2026-06-01", s.toClose / 100)], [], "2027-01-01");
-    expect(done).toMatchObject({ closed: true, balance: 0, credit: 0 });
+    // 1,01,000 on 1 February, then four months at 1%.
+    const owed = [1, 2, 3, 4].reduce((b) => b + Math.round(b / 100), 1_01_000_00);
+    expect(s).toMatchObject({ closed: false, pastEnd: true, balance: owed, dueNow: owed, late: owed, toClose: owed, upcoming: [] });
+    const half = runLoan(short, [pay("2026-06-01", 50_000)], [], "2026-07-01");
+    expect(half.dueNow).toBe(owed - 50_000_00 + Math.round((owed - 50_000_00) / 100));
+    expect(runLoan(short, [pay("2026-06-01", s.toClose / 100)], [], "2027-01-01")).toMatchObject({ closed: true, balance: 0, credit: 0 });
+    const simple = runLoan({ ...short, compound: false }, [], [], "2026-06-01");
+    expect(simple.balance).toBe(1_05_000_00);
   });
   test("an interest-free loan never grows", () => {
     expect(runLoan({ ...emiLoan, yearlyRate: 0 }, [], [], "2027-06-01").balance).toBe(1_00_000_00);
@@ -344,27 +367,55 @@ describe("changed terms", () => {
   });
 });
 
+let random = 7;
+const next = (n: number) => { random = (random * 1103515245 + 12345) % 2147483648; return random % n; };
+
 test("random loans and payments never lose or invent a paisa", () => {
-  let random = 7;
-  const next = (n: number) => { random = (random * 1103515245 + 12345) % 2147483648; return random % n; };
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 600; i++) {
     const terms: Terms = {
       ...base, amount: 100_00 + next(9_00_000_00), yearlyRate: next(4000), instalments: 1 + next(24), style: (["emi", "interest_only", "one_payment"] as const)[next(3)]!,
-      holidayMonths: next(3), holidayInterest: next(2) === 0, prepayEffect: next(2) ? "lower" : "shorten", graceDays: next(61), compound: next(2) === 0, lateFee: next(2) * 100_00,
+      holidayMonths: next(3), holidayInterest: next(2) === 0, prepayEffect: next(2) ? "lower" : "shorten", graceDays: next(91), compound: next(2) === 0, lateFee: next(2) * 100_00,
     };
-    const payments = Array.from({ length: next(12) }, () => pay(addDays("2026-01-02", next(700)), 1 + next(50_000), next(2) ? "prepayment" : "instalment"));
+    const payments = Array.from({ length: next(12) }, () => {
+      const paidOn = addDays("2026-01-02", next(700));
+      return pay(paidOn, 1 + next(50_000), next(3) ? "instalment" : "prepayment", next(2) ? addMonths("2026-02-01", next(24)) : null);
+    });
     const s = runLoan(terms, payments, [], "2027-12-31");
-    const paid = total(payments, (p) => p.amount);
-    const owedNow = s.balance + s.fees - s.credit;
-    const feesPaid = total(s.dues, (d) => d.paidFee);
-    const holiday = total(s.charges.filter((c) => c.type === "holiday_interest"), (c) => c.amount);
-    const unpaidInterest = total(s.dues, (d) => d.interest + d.extra - d.paidInterest - d.paidExtra);
+    const added = total(s.charges.filter((c) => ["holiday_interest", "interest_joined"].includes(c.type) || (terms.compound && c.type === "extra_interest")), (c) => c.amount);
+    const unpaidInterest = total(s.dues, (d) => d.interest - d.paidInterest - (d.isLate ? d.missedInterest : 0));
     // One-payment loans also carry interest that has built up but is not due.
-    const building = owedNow - (terms.amount + holiday + s.interestPaid + unpaidInterest + feesPaid + s.fees - paid);
+    const building = s.balance + s.fees - s.credit - (terms.amount + added + s.interestPaid + unpaidInterest + total(s.dues, (d) => d.fee) - total(payments, (p) => p.amount));
     if (terms.style !== "one_payment") expect(building).toBe(0);
     else expect(building).toBeGreaterThanOrEqual(0);
     expect(Number.isSafeInteger(s.balance)).toBe(true);
+    if (s.pastEnd) expect(s.dueNow).toBe(s.balance + s.fees);
     const close = runLoan(terms, [...payments, pay("2027-12-31", s.toClose / 100, "prepayment")], [], "2027-12-31");
-    if (s.toClose > 0) expect(close.closed).toBe(true);
+    if (s.toClose > 0) expect(close).toMatchObject({ closed: true, toClose: 0 });
+  }
+});
+
+test("random missed and part-paid months match a loan worked out by hand, month by month", () => {
+  for (let i = 0; i < 1500; i++) {
+    const instalments = 6 + next(90);
+    const draft: Terms = { ...emiLoan, amount: 10_000_00 + next(20_00_000_00), yearlyRate: next(3000), instalments, graceDays: next(91) };
+    const terms = { ...draft, emi: planEmi(draft) };
+    const count = 1 + next(instalments - 3);
+    let loan = terms.amount;
+    const payments: Payment[] = [];
+    for (let m = 0; m < count; m++) {
+      const dueOn = addMonths(terms.firstDueOn, m);
+      const interest = Math.round((loan * terms.yearlyRate) / 12_00_00);
+      const instalment = Math.max(terms.emi, interest);
+      const paid = [instalment, instalment, 0, next(instalment)][next(4)]!;
+      if (paid) payments.push(forMonth(dueOn, paid / 100, addDays(dueOn, next(terms.graceDays + 1))));
+      loan += interest - paid;
+    }
+    const s = runLoan(terms, payments, [], addMonths(terms.firstDueOn, count - 1 + 5));
+    const settled = s.dues[count - 1]!;
+    // Undo what happened after the last month that was paid or missed.
+    const after = s.dues[count];
+    const start = after ? after.interest : null;
+    expect(settled.isLate || settled.settledOn !== null).toBe(true);
+    if (start !== null) expect(start).toBe(Math.round((loan * terms.yearlyRate) / 12_00_00));
   }
 });

@@ -2,6 +2,7 @@ import { answerPaymentAction, markPaymentAction } from "@/app/actions";
 import type { BookPayment } from "@/lib/loan/book";
 import { looksLikeSame } from "@/lib/loan/actions";
 import { showDay } from "@/lib/loan/dates";
+import { unpaidOn, type Snapshot } from "@/lib/loan/engine";
 import { showMoney, showPercent } from "@/lib/loan/money";
 import { ActionForm } from "./action-form";
 
@@ -23,7 +24,7 @@ function AnswerForm(props: { loan: number; payment: number; answer: Answer; butt
   );
 }
 
-const title = (p: BookPayment) => `${showMoney(p.amount)} paid on ${showDay(p.paidOn)}`;
+const title = (p: BookPayment) => `${showMoney(p.amount)} paid on ${showDay(p.paidOn)}${p.month ? ` for ${showDay(p.month)}` : ""}`;
 
 /** Payments that need an answer, with the buttons this person is allowed to use. */
 export function OpenPayments({ loan, payments, all, me, other, prepayCharge }: { loan: number; payments: BookPayment[]; /** Payments of every loan. Those of another loan say which. */ all: (BookPayment & { loan?: string })[]; me: string; other: string; prepayCharge: number }) {
@@ -62,26 +63,46 @@ export function OpenPayments({ loan, payments, all, me, other, prepayCharge }: {
   });
 }
 
-export function MarkPayment({ loan, today, suggested, toClose, closingCharge, prepayCharge, lender }: { loan: number; today: string; suggested: number; toClose: number; closingCharge: number; prepayCharge: number; lender: boolean }) {
+/** Months a payment can be for: open ones first, then the next, then recent missed ones in case it was paid in time. */
+function choices(position: Snapshot): { value: string; label: string }[] {
+  const lower = { value: "lower", label: "Lower or close the loan" };
+  if (position.pastEnd) return [{ value: "", label: "Everything still owed" }];
+  const current = position.dues.filter((d) => d.dueOn >= position.terms.firstDueOn && d.principal + d.interest > 0);
+  const open = current.filter((d) => !d.isLate && unpaidOn(d) > 0);
+  const missed = current.filter((d) => d.isLate && d.missedPrincipal + d.missedInterest > 0).slice(-6).toReversed();
+  const next = position.upcoming.find((r) => r.total > 0);
+  return [
+    ...open.map((d) => ({ value: d.dueOn, label: `${showDay(d.dueOn)} instalment, ${showMoney(unpaidOn(d))} due` })),
+    ...(open.length === 0 && position.dueNow > 0 ? [{ value: "", label: `Late fees and older amounts, ${showMoney(position.dueNow)}` }] : []),
+    ...(next ? [{ value: next.dueOn, label: `${showDay(next.dueOn)} instalment, ${showMoney(next.total)}` }] : []),
+    lower,
+    ...missed.map((d) => ({ value: d.dueOn, label: `${showDay(d.dueOn)}, if it was paid in time` })),
+  ];
+}
+
+export function MarkPayment({ loan, today, suggested, position, lender }: { loan: number; today: string; suggested: number; position: Snapshot; lender: boolean }) {
+  const { toClose, closingCharge } = position;
+  const { prepayCharge, graceDays } = position.terms;
   return (
     <ActionForm action={markPaymentAction} button="Mark payment">
       <input type="hidden" name="loan" value={loan} />
       <label className="block font-medium">
         Amount (₹)
         <input className="field" name="amount" inputMode="decimal" defaultValue={suggested ? String(suggested / 100) : ""} required />
-        <span className="mt-1 block text-sm font-normal text-muted">Closing the whole loan today takes {showMoney(toClose)}{closingCharge > 0 ? `, including the agreed ${showMoney(closingCharge)} charge for paying early` : ""}.</span>
+        <span className="mt-1 block text-sm font-normal text-muted">Closing the whole loan today takes {showMoney(toClose)}{closingCharge > 0 && !position.pastEnd ? `, including the agreed ${showMoney(closingCharge)} charge for paying early` : ""}.</span>
       </label>
       <label className="block font-medium">
         Date it was paid
         <input className="field" name="paidOn" type="date" defaultValue={today} max={today} required />
       </label>
       <label className="block font-medium">
-        If it is more than what is due
-        <select className="field" name="kind" defaultValue="instalment">
-          <option value="instalment">Keep the rest for the next instalment</option>
-          <option value="prepayment">Use the rest to lower or close the loan</option>
+        What it is for
+        <select className="field" name="for">
+          {choices(position).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
         </select>
-        {prepayCharge > 0 && <span className="mt-1 block text-sm font-normal text-muted">Lowering the loan early costs the agreed {showPercent(prepayCharge)} of that part. Keeping money for later instalments costs nothing.</span>}
+        <span className="mt-1 block text-sm font-normal text-muted">
+          A month can be paid up to {graceDays} {graceDays === 1 ? "day" : "days"} after its date. Anything beyond that month is kept for the next one.{prepayCharge > 0 ? ` Lowering the loan early costs the agreed ${showPercent(prepayCharge)} of that part, except when making up for a missed month.` : ""}
+        </span>
       </label>
       <label className="block font-medium">
         Note (optional)

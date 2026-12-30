@@ -29,7 +29,7 @@ export function describe({ action, details }: Pick<HistoryEntry, "action" | "det
     case "change.declined": return "declined the suggested change of terms";
     case "change.withdrawn": return "withdrew the suggested change of terms";
     case "payment.marked":
-      return `marked a ${showMoney(d.amount)} payment dated ${showDay(d.paidOn)}${d.kind === "prepayment" ? ", with anything beyond what was due lowering the loan" : ""}${d.note ? `: “${d.note}”` : ""}`;
+      return `marked a ${showMoney(d.amount)} payment dated ${showDay(d.paidOn)}${d.month ? ` for the ${showDay(d.month)} instalment` : ""}${d.kind === "prepayment" ? ", with anything beyond what was due lowering the loan" : ""}${d.note ? `: “${d.note}”` : ""}`;
     case "payment.confirmed": return `confirmed ${payment()}`;
     case "payment.rejected": return `rejected ${payment()}: “${d.reason}”`;
     case "payment.withdrawn": return `withdrew ${payment()}`;
@@ -61,7 +61,7 @@ function describeCharge(d: Record<string, any>): string {
   const amount = showMoney(d.amount);
   const sum = `${showMoney(d.before)} + ${amount} = ${showMoney(d.before + d.amount)}`;
   switch (d.type) {
-    case "interest_joined": return `joined ${amount} of unpaid interest, due ${showDay(d.dueOn)}, to the loan: ${sum}`;
+    case "interest_joined": return `counted ${showDay(d.dueOn)} as missed and joined its ${amount} of unpaid interest to the loan: ${sum}`;
     case "extra_interest": return `added ${amount}, the interest on ${showMoney(d.before)} overdue for the month ending ${showDay(d.dueOn)}`;
     case "prepay_charge": return `took the agreed ${amount} charge for paying ${showMoney(d.before)} of the loan early`;
     case "late_fee": return `added a ${amount} late fee for the instalment due ${showDay(d.dueOn)}`;

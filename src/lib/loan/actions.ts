@@ -125,6 +125,8 @@ const paymentInput = z.object({
   amount: z.number("Enter the amount, for example 5000.").int().min(1, "Enter the amount, for example 5000."),
   paidOn: z.string().refine(isDay, "Enter the date it was paid."),
   kind: z.enum(["instalment", "prepayment"]),
+  /** The due date of the instalment it is for. */
+  month: z.string().refine(isDay, "Choose what the payment is for.").nullable().default(null),
   note: z.string().transform((note) => note.replaceAll("\0", "")).pipe(z.string().trim().max(200, "Keep the note under 200 characters.")),
 });
 
@@ -135,7 +137,7 @@ export const looksLikeSame = (a: { amount: number; paidOn: Day }, b: { amount: n
 export async function markPayment(db: Db, person: Person, loan: number, input: z.input<typeof paymentInput>, date?: Day, sure = false): Promise<Outcome> {
   const parsed = paymentInput.safeParse(input);
   if (!parsed.success) return no(firstProblem(parsed.error));
-  const { amount, paidOn, kind } = parsed.data;
+  const { amount, paidOn, kind, month } = parsed.data;
   return act(db, person, loan, date, ({ book, books, today }) => {
     const position = positionOn(book, today);
     if (!book.loan || !position) return no("The loan has not started yet.");
@@ -145,6 +147,13 @@ export async function markPayment(db: Db, person: Person, loan: number, input: z
     const changedOn = book.changes.at(-1)?.on;
     if (changedOn && paidOn < changedOn) return no("Use a date on or after the day the terms last changed.");
     if (paidOn < book.loan.terms.givenOn || (today < position.terms.givenOn)) return no("The payment date cannot be before the money was given.");
+    if (month) {
+      const due = position.dues.find((d) => d.dueOn === month && d.dueOn >= position.terms.firstDueOn);
+      if (kind !== "instalment" || (!due && !position.upcoming.some((r) => r.dueOn === month))) return no("Choose what the payment is for.");
+      if (due && paidOn >= due.lateFrom) {
+        return no(`${showDay(month)} already counted as missed on ${showDay(paidOn)}, so its interest had joined the loan. To make up for it, choose “Lower or close the loan”.`);
+      }
+    }
     const then = positionOn(book, paidOn) ?? position;
     const most = Math.max(mostToPay(position, kind), mostToPay(then, kind));
     if (amount > most) {
@@ -167,7 +176,7 @@ export async function markPayment(db: Db, person: Person, loan: number, input: z
       if (kind === "instalment" && couldClose(then, amount)) {
         return {
           ok: false,
-          error: `This is enough to close the loan, which took ${showMoney(then.toClose)} on ${showDay(paidOn)}. To close it, choose “Use the rest to lower or close the loan”.`,
+          error: `This is enough to close the loan, which took ${showMoney(then.toClose)} on ${showDay(paidOn)}. To close it, choose “Lower or close the loan”.`,
           ask: "Keep the loan running and hold the money for later instalments.",
         };
       }

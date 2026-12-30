@@ -9,7 +9,7 @@ import { previewPlan, unpaidOn, type Snapshot } from "@/lib/loan/engine";
 import { showMoney, showPercent } from "@/lib/loan/money";
 import { ActionForm } from "./action-form";
 import { LinkMaker } from "./link-maker";
-import { DueBreakdown, PastSummary } from "./past-view";
+import { MissedMonths, PastSummary } from "./past-view";
 import { MarkPayment, OpenPayments, PaymentList } from "./payments";
 import { MissedExample, PlanSummary, PlanTable, TermsList } from "./terms-view";
 
@@ -127,7 +127,7 @@ function RunningLoan(props: { me: Person; other: Person; book: Book; books: Book
 
       {!position.closed && !notGiven && !book.changeProposal && (
         <Section title="Mark a payment">
-          <MarkPayment loan={book.number} today={today} suggested={position.dueNow || nextAmount} toClose={position.toClose} closingCharge={position.closingCharge} prepayCharge={position.terms.prepayCharge} lender={me.role === "lender"} />
+          <MarkPayment loan={book.number} today={today} suggested={position.dueNow || nextAmount} position={position} lender={me.role === "lender"} />
         </Section>
       )}
       {!position.closed && (
@@ -139,6 +139,11 @@ function RunningLoan(props: { me: Person; other: Person; book: Book; books: Book
       <Section title="Payments">
         <PaymentList loan={book.number} payments={book.payments} lastChange={book.changes.at(-1)?.seq ?? 0} />
       </Section>
+      {!position.closed && position.dues.some((d) => d.isLate && d.dueOn >= position.terms.firstDueOn && d.missedPrincipal + d.missedInterest > 0) && (
+        <Section title="Missed months">
+          <MissedMonths position={position} />
+        </Section>
+      )}
       {position.upcoming.length > 0 && (
         <Section title="Still to come">
           <PlanTable rows={position.upcoming} />
@@ -156,7 +161,7 @@ function RunningLoan(props: { me: Person; other: Person; book: Book; books: Book
           </details>
         ))}
         {!position.closed && !book.changeProposal && <Link className="text-link" href={`/loan/${book.number}/change`}>Suggest a change of terms</Link>}
-        {convertible && position.late === 0 && <p className="mt-2"><Link className="text-link" href={`/loan/${book.number}/convert`}>Turn it into a loan with interest</Link></p>}
+        {convertible && !position.pastEnd && <p className="mt-2"><Link className="text-link" href={`/loan/${book.number}/convert`}>Turn it into a loan with interest</Link></p>}
       </Section>
     </>
   );
@@ -172,21 +177,20 @@ function LateNotice({ book, position, today, waiting }: { book: Book; position: 
   if (position.late === 0 && inGrace.length === 0) return null;
   return (
     <div className="notice mt-6 space-y-2">
-      {position.late > 0 && (
-        <p><strong>{showMoney(position.late)} is late.</strong> {terms.yearlyRate > 0 ? "Interest is added to it every month until it is paid." : "No interest is being added. You can agree how to catch up."}</p>
+      {position.late > 0 && (position.pastEnd
+        ? <p><strong>{showMoney(position.late)} is late.</strong> The last date has passed. {terms.yearlyRate > 0 ? "Interest is added every month until it is paid." : "No interest is being added. You can agree how to catch up."}</p>
+        : <p><strong>{showMoney(position.late)} is due from missed months</strong>, {position.fees === position.late ? "in late fees" : position.fees > 0 ? `including ${showMoney(position.fees)} in late fees` : "in unpaid interest"}. It earns no interest.</p>
       )}
-      <DueBreakdown position={position} />
       {inGrace.map((due) => {
-        const unpaid = unpaidOn(due);
         const { pay, by, extra } = costOfWaiting(book, position, due);
         return (
           <p key={due.dueOn}>
-            <strong>{showMoney(unpaid)} was due on {showDay(due.dueOn)}.</strong> Pay {pay > unpaid ? `${showMoney(pay)}, which includes older money due,` : "it"} by {showDay(by)}
-            {extra > 0 ? ` to avoid ${showMoney(extra)} extra` : ""}.
+            <strong>{showMoney(pay)} was due on {showDay(due.dueOn)}.</strong> Pay it by {showDay(by)}{extra > 0 ? ` to avoid ${showMoney(extra)} extra` : ""}.
+            {terms.yearlyRate > 0 || extra > 0 ? " After that the month counts as missed." : ""}
           </p>
         );
       })}
-      {position.late > 0 && canConvert(book, today) && (
+      {position.pastEnd && canConvert(book, today) && (
         <p>You can also agree to <Link className="text-link" href={`/loan/${book.number}/convert`}>turn it into a loan with interest</Link>, counted from the day you both agree.</p>
       )}
       {waiting && <p>A payment is waiting for an answer. If it is confirmed, these amounts are worked out again from the date it was paid.</p>}

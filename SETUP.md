@@ -42,7 +42,7 @@ Do this straight away, and save the address of the site.
 ## 5. Start the loan
 
 1. Press **Write the loan terms** and check the repayment plan it shows.
-   For a loan that began earlier (up to 10 years ago), enter the date the money was really given. A **Payments already made** box appears, where you list what was paid and when. The rest is counted as missed.
+   For a loan that began earlier (up to 10 years ago), enter the date the money was really given. A **Payments already made** box appears, where you list what was paid and when. A month left unpaid after its grace days counts as missed, and its interest joins the loan.
 2. Press **Make an invite link** and send it to the borrower only. It works once, for 7 days.
 3. They choose their own password, then accept the terms or suggest changes. The loan starts when you have both agreed.
 

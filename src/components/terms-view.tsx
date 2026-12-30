@@ -112,17 +112,20 @@ export function PlanTable({ rows }: { rows: PlanRow[] }) {
 
 /** The missed-payment rule in plain words, with sums from this loan. */
 export function MissedExample({ terms, rows }: { terms: Terms; rows: PlanRow[] }) {
-  const first = rows.find((r) => r.total > 0);
+  const index = rows.findIndex((r) => r.total > 0);
+  const first = rows[index];
   if (!first || terms.yearlyRate === 0) return null;
-  const base = first.principal + (terms.compound ? first.interest : 0);
-  const cost = monthInterest(base, terms.yearlyRate);
+  const loan = first.principal + first.balance;
+  const last = index === rows.length - 1;
   return (
     <p className="mt-3 text-muted">
       <strong className="font-medium text-ink">If a payment is missed:</strong> say nothing is paid of the {showMoney(first.total)} due on {showDay(first.dueOn)}.{" "}
-      {terms.graceDays > 0 ? `Within ${terms.graceDays} days, nothing is added. After that, ` : "From the next day, "}
-      {cost > 0 ? `interest on the unpaid part adds ${showMoney(cost)} for the first month, and more each month until it is paid` : "no interest is added"}
-      {terms.compound ? ", because unpaid interest also earns interest" : ""}
-      {terms.lateFee ? `. A ${showMoney(terms.lateFee)} late fee is added too` : ""}.
+      {terms.graceDays > 0 ? `Within ${terms.graceDays} days, nothing is added. After that` : "From the next day"} the month counts as missed.{" "}
+      {terms.compound && first.interest > 0
+        ? `Its ${showMoney(first.interest)} interest joins the loan, which becomes ${showMoney(loan)} + ${showMoney(first.interest)} = ${showMoney(loan + first.interest)}, and later interest is counted on that.`
+        : "Its unpaid interest is still owed but earns no interest."}{" "}
+      {last ? "Everything stays due, and interest is added each month until it is paid." : terms.style === "emi" ? "The instalment stays the same, so the loan runs longer." : ""}
+      {terms.lateFee ? ` A ${showMoney(terms.lateFee)} late fee is added too.` : ""}
     </p>
   );
 }

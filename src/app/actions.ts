@@ -142,8 +142,10 @@ export async function dropTermsAction(_: FormState, form: FormData): Promise<For
 export async function markPaymentAction(_: FormState, form: FormData): Promise<FormState> {
   const amount = readMoney(text(form, "amount"));
   if (amount === null) return { error: "Enter the amount, for example 5000." };
-  const kind = text(form, "kind") === "prepayment" ? "prepayment" : "instalment";
-  return change(async (person) => markPayment(await getDb(), person, loanNumber(form), { amount, kind, paidOn: text(form, "paidOn"), note: text(form, "note") }, undefined, text(form, "sure") === "on"), loanPage(form));
+  const what = text(form, "for");
+  const kind = what === "lower" ? "prepayment" : "instalment";
+  const month = kind === "instalment" && what ? what : null;
+  return change(async (person) => markPayment(await getDb(), person, loanNumber(form), { amount, kind, month, paidOn: text(form, "paidOn"), note: text(form, "note") }, undefined, text(form, "sure") === "on"), loanPage(form));
 }
 
 const ANSWERS = ["confirm", "reject", "withdraw", "ask_cancel", "agree_cancel", "refuse_cancel"] as const;

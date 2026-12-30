@@ -7,35 +7,35 @@ import type { Terms } from "@/lib/loan/terms";
 const listed = (paid: PastPayment[]) => JSON.stringify(paid.map((p) => [p.paidOn, p.amount, p.kind]));
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** Splits what is due into planned instalments and what paying late added, with the reason for each addition. */
-export function DueBreakdown({ position }: { position: Snapshot }) {
-  const extra = position.dues.filter((d) => !d.settledOn).reduce((sum, d) => sum + d.extra - d.paidExtra, 0);
-  if (extra + position.fees === 0) return null;
-  const reasons = position.charges.filter((c) => c.type === "extra_interest").toReversed();
+/** Every missed month, with the sum that added its interest to the loan. */
+export function MissedMonths({ position }: { position: Snapshot }) {
+  const { terms, pastEnd } = position;
+  const missed = position.dues.filter((d) => d.isLate && d.dueOn >= terms.firstDueOn && d.missedPrincipal + d.missedInterest > 0).toReversed();
+  if (missed.length === 0) return null;
+  const last = position.upcoming.at(-1);
+  const added = position.charges.filter((c) => c.type === "extra_interest" && c.dueOn >= terms.firstDueOn).toReversed();
   return (
-    <div className="mt-2">
-      <p>
-        The {showMoney(position.dueNow)} due now is {showMoney(position.dueNow - extra - position.fees)} of instalments
-        {extra > 0 ? ` + ${showMoney(extra)} interest for paying late` : ""}
-        {position.fees > 0 ? ` + ${showMoney(position.fees)} in late fees` : ""}. The instalment itself has not changed.
-      </p>
-      {reasons.length > 0 && (
-        <details className="mt-1">
-          <summary className="cursor-pointer underline underline-offset-4">Why was interest added?</summary>
-          <ul className="mt-2 max-h-72 space-y-1 overflow-y-auto text-sm" tabIndex={0} aria-label="Interest added for paying late">
-            {reasons.map((c) => (
-              <li key={c.key}>{showMoney(c.amount)} for the month to {showDay(c.dueOn)}: one month's interest on {showMoney(c.before)} that stayed unpaid past its grace period.</li>
-            ))}
-          </ul>
-        </details>
-      )}
+    <div className="mt-2 space-y-2">
+      <ul className="max-h-72 space-y-2 overflow-y-auto" tabIndex={0} aria-label="Missed months">
+        {added.map((c) => <li key={c.key}>{showDay(c.dueOn)}: {showMoney(c.amount)} interest was added for the month, on the {showMoney(c.before)} still unpaid.</li>)}
+        {missed.map((d) => {
+          const unpaid = d.missedPrincipal + d.missedInterest;
+          return (
+            <li key={d.dueOn}>
+              <strong className="font-medium">{showDay(d.dueOn)} was missed.</strong> {showMoney(unpaid)} {unpaid < d.principal + d.interest ? `of ${showMoney(d.principal + d.interest)} ` : ""}was not paid.
+              {d.missedInterest > 0 ? ` Its unpaid interest joined the loan: ${showMoney(d.loanBefore)} + ${showMoney(d.missedInterest)} = ${showMoney(d.loanBefore + d.missedInterest)}.` : ""}
+            </li>
+          );
+        })}
+      </ul>
+      {!pastEnd && last && <p>{terms.style === "emi" ? "The instalment stays the same. " : ""}The last payment is now on {showDay(last.dueOn)}.</p>}
     </div>
   );
 }
 
 /** Where an older loan stands today, once its earlier payments are counted. */
 export function PastPosition({ paid, position }: { paid: PastPayment[]; position: Snapshot }) {
-  const unpaid = position.dues.filter((d) => unpaidOn(d) > 0);
+  const unpaid = position.dues.filter((d) => !position.pastEnd && unpaidOn(d) > 0);
   return (
     <div className="mt-4 rounded-lg bg-leaf-soft px-4 py-3">
       <p>
@@ -46,19 +46,18 @@ export function PastPosition({ paid, position }: { paid: PastPayment[]; position
         {position.dueNow > 0 ? `, of which ${showMoney(position.dueNow)} is due now` : ""}.
         {position.credit > 0 ? ` ${showMoney(position.credit)} is paid ahead.` : ""}
       </p>
-      <DueBreakdown position={position} />
+      <MissedMonths position={position} />
       {unpaid.length > 0 && (
         <details className="mt-1">
-          <summary className="cursor-pointer font-medium text-alert">{count(unpaid.length, "month is", "months are")} not fully paid</summary>
+          <summary className="cursor-pointer font-medium text-alert">{count(unpaid.length, "month", "months")} with something due</summary>
           <ul className="mt-2 max-h-72 space-y-1 overflow-y-auto" tabIndex={0} aria-label="Months not fully paid">
             {unpaid.map((d) => (
               <li key={d.dueOn} className="flex justify-between gap-4">
-                <span>{showDay(d.dueOn)}{d.extra > d.paidExtra ? `, with ${showMoney(d.extra - d.paidExtra)} for paying late` : ""}{d.isLate ? "" : ", still in the grace period"}</span>
+                <span>{showDay(d.dueOn)}{d.isLate ? ", late fee or interest" : ", still in the grace period"}</span>
                 <span>{showMoney(unpaidOn(d))}</span>
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-sm">Each payment covers the oldest unpaid month first, so after a missed month every later payment settles the month before it.</p>
         </details>
       )}
     </div>
@@ -69,7 +68,7 @@ export function PastPosition({ paid, position }: { paid: PastPayment[]; position
 export function PastSummary({ terms, paid, today, before }: { terms: Terms; paid: PastPayment[]; today: Day; before?: PastPayment[] }) {
   if (terms.givenOn >= today) return null;
   const checked = checkPast(terms, paid, today);
-  if (!checked.ok || (paid.length === 0 && checked.position.dueNow === 0)) return null;
+  if (!checked.ok || (paid.length === 0 && checked.position.dues.length === 0)) return null;
   return (
     <section className="mt-6">
       <h2>Payments already made</h2>

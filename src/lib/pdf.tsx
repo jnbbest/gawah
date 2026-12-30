@@ -123,7 +123,7 @@ function LoanPart({ book, today, several }: { book: Book; today: Day; several: b
           <>
             <Text style={s.h2} minPresenceAhead={40}>Payments</Text>
             {book.payments.map((p) => (
-              <Row key={p.seq} name={showDay(p.paidOn)} value={`${showMoney(p.amount)}, ${STATUS[p.status]}, marked by ${p.byName}${p.note ? ` (${p.note})` : ""}`} />
+              <Row key={p.seq} name={showDay(p.paidOn)} value={`${showMoney(p.amount)}, ${STATUS[p.status]}, ${p.month ? `for ${showDay(p.month)}, ` : ""}marked by ${p.byName}${p.note ? ` (${p.note})` : ""}`} />
             ))}
           </>
         )}
