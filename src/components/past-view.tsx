@@ -9,7 +9,7 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 
 /** Splits what is due into planned instalments and what paying late added, with the reason for each addition. */
 export function DueBreakdown({ position }: { position: Snapshot }) {
-  const extra = position.dues.reduce((sum, d) => sum + d.extra - d.paidExtra, 0);
+  const extra = position.dues.filter((d) => !d.settledOn).reduce((sum, d) => sum + d.extra - d.paidExtra, 0);
   if (extra + position.fees === 0) return null;
   const reasons = position.charges.filter((c) => c.type === "extra_interest").toReversed();
   return (

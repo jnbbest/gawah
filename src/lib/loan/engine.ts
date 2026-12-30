@@ -314,11 +314,10 @@ class Loan {
 
   /** The most a payment can be, if this one is too large. Otherwise null. */
   limitFor({ amount, kind, paidOn }: Pick<Payment, "amount" | "kind" | "paidOn">): Paise | null {
-    const toClose = this.toClose(paidOn);
-    if (amount <= toClose) return null;
-    // Money kept for later instalments may cover all of them, including interest that closing would save.
-    const all = kind === "instalment" ? this.dueNow + sum(this.plan(), (r) => r.total) - this.credit : 0;
-    const most = Math.max(toClose, all);
+    // Money kept for later instalments can cover all of them, including interest that closing would save.
+    const most = kind === "prepayment"
+      ? this.toClose(paidOn)
+      : Math.max(0, this.dueNow + sum(this.plan(), (r) => r.total) - this.credit);
     return amount > most ? most : null;
   }
 
@@ -440,18 +439,40 @@ export const previewPlan = (terms: Terms): PlanRow[] => new Loan(terms).plan();
 export const planEmi = (terms: Terms): Paise => previewPlan(terms).find((row) => row.total > 0)?.total ?? 0;
 
 /**
- * How many months a chosen EMI takes, or null if 360 are not enough. The last payment is
- * normally smaller. If only paise from rounding would be left, they join the last payment
- * instead of needing a month of their own.
+ * How many months a chosen EMI takes, or null if 360 are not enough. The last payment is whatever
+ * is left, which is normally smaller. Leftover paise join it instead of needing a month of their own.
  */
 export function monthsForEmi(terms: Terms, emi: Paise): number | null {
-  const rows = previewPlan({ ...terms, emi, instalments: 360 }).slice(terms.holidayMonths);
-  let rounding = 0;
-  for (const [index, row] of rows.entries()) {
-    rounding = rounding * (1 + terms.yearlyRate / (12 * 100_00)) + 2;
-    if (row.balance <= rounding && row.total <= emi + rounding) return index + 1;
+  const plan = (instalments: number) => previewPlan({ ...terms, emi, instalments }).filter((row) => row.total > 0);
+  const [first] = plan(360);
+  if (!first) return null;
+  if (first.balance === 0) return 1;
+  // It must pay back some of the loan each month, not only the interest.
+  if (first.principal <= 0) return null;
+
+  // The amount borrowed once any holiday is over is what the EMI has to repay.
+  const amount = first.principal + first.balance;
+  const fits = (instalments: number) => emiFor(amount, terms.yearlyRate, instalments) <= emi;
+  if (!fits(360)) return null;
+  let low = 1;
+  let high = 360;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (fits(middle)) high = middle;
+    else low = middle + 1;
   }
-  return null;
+  const small = (part: Paise) => part <= emi / 100;
+  const last = (instalments: number) => plan(instalments).at(-1)!.total;
+  // On long loans, rounding every month can add up to more than a small difference.
+  while (low < 360 && !small(last(low) - emi)) low++;
+  return low > 1 && last(low) <= 100 && small(last(low)) ? low - 1 : low;
+}
+
+/** The smallest EMI that repays the loan within 360 months. */
+export function leastEmi(terms: Terms): Paise {
+  let emi = planEmi({ ...terms, emi: undefined, instalments: 360 });
+  while (monthsForEmi(terms, emi) === null) emi++;
+  return emi;
 }
 
 /** Payments larger than the loan could take on the day they were made, with the most that was possible. */
@@ -466,7 +487,7 @@ export function firstTooLarge(terms: Terms, payments: Payment[], asOf: Day): { p
 
 /** The most that can be recorded as one payment on a day with this position. */
 export const mostToPay = (s: Snapshot, kind: Payment["kind"]): Paise =>
-  kind === "prepayment" ? s.toClose : Math.max(s.toClose, s.dueNow + sum(s.upcoming, (r) => r.total) - s.credit);
+  kind === "prepayment" ? s.toClose : Math.max(0, s.dueNow + sum(s.upcoming, (r) => r.total) - s.credit);
 
 /** True when closing the loan now would cost less than keeping this money for later instalments. */
 export const couldClose = (s: Snapshot, amount: Paise): boolean =>

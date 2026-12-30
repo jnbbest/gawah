@@ -1,6 +1,6 @@
 import { plainDigits, readMoney, readPercent, showMoney, type Paise } from "./money";
 import { isDay, todayInIndia } from "./dates";
-import { monthsForEmi, planEmi } from "./engine";
+import { leastEmi, monthsForEmi } from "./engine";
 import { newLoanProblem, termsSchema, type Terms } from "./terms";
 
 type Read = { ok: true; terms: Terms; forgive: Paise } | { ok: false; error: string };
@@ -50,8 +50,7 @@ export function readTermsForm(form: FormData, fixed?: { amount: Paise; givenOn: 
   if (!checked.success) return problem(checked.error.issues[0]?.message ?? "Check the terms.");
   const months = monthsForEmi(terms, emi);
   if (months === null) {
-    const least = planEmi({ ...terms, instalments: 360 });
-    return problem(`That EMI is too small to repay the loan within 360 months. It must be at least ${showMoney(least)}.`);
+    return problem(`That EMI is too small to repay the loan within 360 months. It must be at least ${showMoney(leastEmi(terms))}.`);
   }
   // An EMI that covers the whole loan is just one payment.
   return { ok: true, forgive, terms: months === 1 ? terms : { ...terms, instalments: months, emi } };

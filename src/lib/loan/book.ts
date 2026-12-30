@@ -126,7 +126,8 @@ const owed = (s: Snapshot | null) => (s ? s.balance + s.fees - s.credit : 0);
 
 /** What letting a grace period end would cost, found by running the loan both ways. */
 export function costOfWaiting(book: Book, position: Snapshot, due: Due): { pay: number; by: Day; extra: number } {
-  const pay = position.dues.filter((d) => d.dueOn <= due.dueOn).reduce((sum, d) => sum + unpaidOn(d), 0);
+  // Instalments from before a change of terms are settled: their unpaid part moved into the new loan.
+  const pay = position.dues.filter((d) => !d.settledOn && d.dueOn <= due.dueOn).reduce((sum, d) => sum + unpaidOn(d), 0);
   const by = addDays(due.lateFrom, -1);
   // Interest shows up on a monthly date, so look on the first one after the grace period if none has passed yet.
   let month = 0;

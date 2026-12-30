@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { addDays, addMonths, daysBetween, isDay, todayInIndia } from "@/lib/loan/dates";
-import { amountCarriedOver, emiFor, monthsForEmi, planEmi, previewPlan, runLoan, type Change, type Payment } from "@/lib/loan/engine";
+import { amountCarriedOver, emiFor, leastEmi, monthsForEmi, mostToPay, planEmi, previewPlan, runLoan, type Change, type Payment } from "@/lib/loan/engine";
 import { readTermsForm } from "@/lib/loan/form";
 import { readMoney, readPercent, showMoney } from "@/lib/loan/money";
 import { termsSchema, type Terms } from "@/lib/loan/terms";
@@ -27,6 +27,31 @@ describe("months and EMI", () => {
     expect(monthsForEmi(loan, 53_309_26)).toBe(12);
     expect(monthsForEmi(loan, 6_05_999_99)).toBe(1);
     for (let instalments = 1; instalments <= 360; instalments += 7) expect(monthsForEmi(loan, planEmi({ ...loan, instalments }))).toBe(instalments);
+  });
+  test("an EMI that only covers the interest, or less, is refused", () => {
+    for (const [amount, yearlyRate, emi] of [[10_000_00, 3600, 100_00], [20_000_00, 3600, 500_00], [1_000_00, 2400, 10_00], [6_00_000_00, 6000, 5_000_00], [10_000_00, 3600, 300_00]] as const) {
+      expect(monthsForEmi({ ...loan, amount, yearlyRate }, emi)).toBeNull();
+    }
+  });
+  test("a chosen EMI is paid every month, with at most a slightly different last payment", () => {
+    let random = 11;
+    const next = (n: number) => { random = (random * 1103515245 + 12345) % 2147483648; return random % n; };
+    for (let i = 0; i < 400; i++) {
+      const terms = { ...loan, amount: 1_000_00 + next(20_00_000_00), yearlyRate: next(3600), holidayMonths: next(3) };
+      const least = leastEmi(terms);
+      const emi = least + next(least * 4);
+      const months = monthsForEmi(terms, emi)!;
+      const rows = previewPlan(months === 1 ? { ...terms, instalments: 1 } : { ...terms, instalments: months, emi }).filter((r) => r.total > 0);
+      expect(rows).toHaveLength(months);
+      if (months > 1 && months < 360) {
+        expect(rows.slice(0, -1).every((r) => r.total === emi)).toBe(true);
+        expect(rows.at(-1)!.total).toBeLessThanOrEqual(emi * 1.01 + 100);
+      }
+      expect(monthsForEmi(terms, least)).not.toBeNull();
+      // The EMI worked out from ordinary lengths leads back to the same months.
+      const instalments = 1 + next(60);
+      if (terms.amount > 10_000_00) expect(monthsForEmi(terms, planEmi({ ...terms, instalments }))).toBe(instalments);
+    }
   });
   test("a round EMI uses the fewest months that keep within it", () => {
     expect(monthsForEmi(loan, 50_000_00)).toBe(13);
@@ -271,6 +296,13 @@ describe("prepayment", () => {
     expect(s.closed).toBe(false);
     expect(s.credit).toBe(toClose - 2 * 8_884_88);
     expect(s.charges).toEqual([]);
+  });
+  test("money kept for later is limited to the instalments left, without the charge for closing", () => {
+    const terms = { ...emiLoan, instalments: 3, prepayCharge: 200 };
+    const plan = previewPlan(terms);
+    const s = runLoan(terms, plan.slice(0, 2).map((r) => pay(r.dueOn, r.total / 100)), [], "2026-03-10");
+    expect(mostToPay(s, "instalment")).toBe(plan[2]!.total);
+    expect(s.toClose).toBeGreaterThan(plan[2]!.total);
   });
   test("the charge for paying early is written down", () => {
     const s = runLoan({ ...emiLoan, prepayCharge: 200 }, [pay("2026-01-20", 20_400, "prepayment")], [], "2026-01-20");

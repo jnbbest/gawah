@@ -7,7 +7,7 @@ import { describe } from "@/lib/describe";
 import { findBrokenEntry, readHistory } from "@/lib/history";
 import { acceptInvite, cancelReset, createInvite, createReset, hasWaitingReset, peekLink, recoverLender, useReset } from "@/lib/links";
 import { acceptTerms, answerChange, answerPayment, markPayment, openLoan, proposeChange, proposeTerms } from "@/lib/loan/actions";
-import { positionOn } from "@/lib/loan/book";
+import { costOfWaiting, positionOn } from "@/lib/loan/book";
 import type { Terms } from "@/lib/loan/terms";
 import { CODE, freshDb, LENDER } from "./helpers";
 
@@ -277,6 +277,17 @@ test("terms changed before the money is given do not start interest early", asyn
   expect(positionOn(book, "2026-05-31")).toMatchObject({ dueNow: 0, balance: 6_00_000_00, terms: { givenOn: "2026-06-01" } });
   expect(positionOn(book, "2026-07-01")).toMatchObject({ dueNow: 3_000_00 });
   expect(await markPayment(db, borrower, { amount: 100, paidOn: "2026-05-01", kind: "instalment", note: "" }, "2026-05-31")).toMatchObject(problem("before the money"));
+});
+
+test("after a change of terms, the warning asks only for what the new terms make due", async () => {
+  await start();
+  await proposeChange(db, lender, { ...terms, firstDueOn: "2026-03-01" }, 0, "2026-02-10");
+  await answerChange(db, borrower, (await openLoan(db, "2026-02-10")).book.changeProposal!.seq, "accept", "2026-02-10");
+  const { book } = await openLoan(db, "2026-03-10");
+  const position = positionOn(book, "2026-03-10")!;
+  const due = position.dues.find((d) => !d.settledOn)!;
+  expect(position.dueNow).toBe(6_060_00);
+  expect(costOfWaiting(book, position, due)).toEqual({ pay: 6_060_00, by: "2026-03-31", extra: 60_60 });
 });
 
 test("a proposal remembers the version it replaced", async () => {
