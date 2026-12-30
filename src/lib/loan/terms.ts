@@ -1,13 +1,22 @@
 import { z } from "zod";
-import { daysBetween, isDay } from "./dates";
+import { addMonths, daysBetween, isDay, type Day } from "./dates";
 import { showMoney } from "./money";
 
 const day = z.string().refine(isDay, "Enter a valid date.");
 export const MAX_AMOUNT = 10_00_00_000_00; // ₹10 crore, in paise
 
+/** Limits for a new loan. A running loan may grow past the amount when its terms change. */
+export function newLoanProblem({ amount, givenOn }: Pick<Terms, "amount" | "givenOn">, today: Day): string | null {
+  if (amount > MAX_AMOUNT) return `The amount can be up to ${showMoney(MAX_AMOUNT)}.`;
+  if (givenOn < addMonths(today, -120) || givenOn > addMonths(today, 12)) {
+    return "The date the money is given must be within the last 10 years or the next year. Check that the year has 4 digits.";
+  }
+  return null;
+}
+
 export const termsSchema = z
   .object({
-    amount: z.number().int().min(100_00, `The amount must be at least ${showMoney(100_00)}.`).max(MAX_AMOUNT, `The amount can be up to ${showMoney(MAX_AMOUNT)}.`),
+    amount: z.number().int().min(100_00, `The amount must be at least ${showMoney(100_00)}.`).max(MAX_AMOUNT * 10, `The amount can be up to ${showMoney(MAX_AMOUNT * 10)}.`),
     givenOn: day,
     /** The first monthly date. Holiday months, if any, start from here. */
     firstDueOn: day,

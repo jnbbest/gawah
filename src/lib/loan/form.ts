@@ -1,13 +1,14 @@
-import { readMoney, readPercent, showMoney, type Paise } from "./money";
+import { plainDigits, readMoney, readPercent, showMoney, type Paise } from "./money";
+import { isDay, todayInIndia } from "./dates";
 import { monthsForEmi, planEmi } from "./engine";
-import { termsSchema, type Terms } from "./terms";
+import { newLoanProblem, termsSchema, type Terms } from "./terms";
 
 type Read = { ok: true; terms: Terms; forgive: Paise } | { ok: false; error: string };
 
 /** Turns the terms form into terms. Used for the live preview and again on the server. */
-export function readTermsForm(form: FormData, fixed?: { amount: Paise; givenOn: string }): Read {
-  const text = (key: string) => String(form.get(key) ?? "").trim();
-  const whole = (key: string) => (/^\d{1,4}$/.test(text(key)) ? Number(text(key)) : null);
+export function readTermsForm(form: FormData, fixed?: { amount: Paise; givenOn: string }, today = todayInIndia()): Read {
+  const text = (key: string) => String(form.get(key) ?? "").replaceAll("\0", "").trim();
+  const whole = (key: string) => (/^\d{1,4}$/.test(plainDigits(text(key))) ? Number(plainDigits(text(key))) : null);
   const problem = (error: string): Read => ({ ok: false, error });
 
   const amount = fixed ? fixed.amount : readMoney(text("amount"));
@@ -24,6 +25,8 @@ export function readTermsForm(form: FormData, fixed?: { amount: Paise; givenOn: 
 
   if (amount === null) return problem("Enter the loan amount, for example 1,00,000.");
   if (!givenOn) return problem("Enter the date the money is given.");
+  const limit = !fixed && (isDay(givenOn) ? newLoanProblem({ amount, givenOn }, today) : "Enter the date the money is given.");
+  if (limit) return problem(limit);
   if (!text("firstDueOn")) return problem("Enter the first monthly date.");
   if (instalments === null) return problem("Enter the number of months, for example 12.");
   if (yearlyRate === null) return problem("Enter the yearly interest rate, for example 12. Use 0 for no interest.");

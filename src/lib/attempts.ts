@@ -4,7 +4,8 @@ import { attempts } from "@/db/schema";
 
 const WINDOW_MS = 15 * 60_000;
 const PER_VISITOR = 5;
-const SIGN_INS_BY_EVERYONE = 50;
+// High enough that strangers have to work hard to block a new phone, low enough to make guessing hopeless.
+const SIGN_INS_BY_EVERYONE = 200;
 /** Marks a device that has signed in before, so strangers' wrong tries cannot lock it out. */
 export const KNOWN_DEVICE = "known:";
 

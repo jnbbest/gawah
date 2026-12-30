@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import type { Day } from "@/lib/loan/dates";
+import { showDay, type Day } from "@/lib/loan/dates";
 import { planEmi, previewPlan } from "@/lib/loan/engine";
 import { readTermsForm } from "@/lib/loan/form";
 import { showMoney } from "@/lib/loan/money";
@@ -50,6 +50,8 @@ export function TermsForm(props: {
   const check = (form: FormData, edited: string) => {
     const chose = edited === "emi" || (edited !== "instalments" && choseEmi);
     setChoseEmi(chose);
+    // The EMI box is not on the page yet when EMI has only just been chosen.
+    if (!form.has("emi")) form.set("emi", emi);
     form.set("choseEmi", chose ? "yes" : "no");
     const terms = preview(form);
     if (form.get("style") !== "emi") return;
@@ -63,7 +65,7 @@ export function TermsForm(props: {
       setResult({ terms, problem });
       return terms;
     };
-    const read = readTermsForm(form, fixed);
+    const read = readTermsForm(form, fixed, props.past?.today);
     if (!read.ok) return show(null, read.error);
     if (fixed && read.terms.amount === 0) return show(null, "This forgives everything, so the loan will be closed.");
     const parsed = termsSchema.safeParse(read.terms);
@@ -114,7 +116,7 @@ export function TermsForm(props: {
           <p className="mt-1 text-sm text-muted">Fill in either one and the other is worked out. If you choose the EMI, the last payment is whatever is left.</p>
         )}
       </div>
-      <Field label="First monthly date" hint={`Within 45 days of ${fixed ? "today" : "giving the money"}. Later dates follow each month.`}>
+      <Field label="First monthly date" hint={`Within 45 days of ${fixed ? showDay(fixed.givenOn) : "giving the money"}. Later dates follow each month.`}>
         <input className="field" name="firstDueOn" type="date" defaultValue={start.firstDueOn} required />
       </Field>
 

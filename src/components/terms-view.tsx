@@ -33,13 +33,26 @@ export function termRows(terms: Terms): [string, string][] {
   ];
 }
 
-export function TermsList({ terms }: { terms: Terms }) {
+/** With `before`, points out every line that is different from that earlier version. */
+export function TermsList({ terms, before }: { terms: Terms; before?: Terms }) {
+  const old = before && new Map(termRows(before));
+  const now = termRows(terms);
+  const gone = old ? [...old].filter(([name]) => !now.some(([n]) => n === name)) : [];
   return (
     <dl className="mt-4 divide-y divide-line border-y border-line">
-      {termRows(terms).map(([name, value]) => (
+      {now.map(([name, value]) => (
         <div key={name} className="grid grid-cols-[9rem_1fr] gap-3 py-2.5">
           <dt className="text-muted">{name}</dt>
-          <dd className="min-w-0 break-words whitespace-pre-line">{value}</dd>
+          <dd className="min-w-0 break-words whitespace-pre-line">
+            {value}
+            {old && old.get(name) !== value && <span className="mt-1 block text-sm font-medium text-alert">Changed. Before: {old.get(name) ?? "not set"}</span>}
+          </dd>
+        </div>
+      ))}
+      {gone.map(([name, value]) => (
+        <div key={name} className="grid grid-cols-[9rem_1fr] gap-3 py-2.5">
+          <dt className="text-muted">{name}</dt>
+          <dd className="min-w-0 break-words text-sm font-medium text-alert">No longer applies. Before: {value}</dd>
         </div>
       ))}
     </dl>
@@ -51,7 +64,7 @@ export function PlanSummary({ rows, terms }: { rows: PlanRow[]; terms: Terms }) 
   const first = paid[0];
   const last = paid.at(-1);
   if (!first || !last) return null;
-  const lastDiffers = last.total > first.total * 2 || (terms.emi !== undefined && last.total !== first.total);
+  const lastDiffers = last.total !== first.total;
   const all = paid.reduce((sum, r) => sum + r.total, 0);
   return (
     <p className="mt-4 rounded-lg bg-leaf-soft px-4 py-3">
@@ -82,12 +95,15 @@ export function PlanTable({ rows }: { rows: PlanRow[] }) {
             <tr key={r.dueOn} className="border-b border-line">
               <th scope="row" className="py-2 pr-2 text-left font-normal whitespace-nowrap">{showDay(r.dueOn)}</th>
               <td className="px-2">{r.total ? showMoney(r.total) : "–"}</td>
-              <td className="px-2">{showMoney(r.interest)}</td>
+              <td className="px-2">{showMoney(r.monthInterest)}</td>
               <td className="pl-2">{showMoney(r.balance)}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      {rows.some((r) => r.monthInterest !== r.interest) && (
+        <p className="mt-2 text-left text-sm text-muted">Interest is shown in the month it is counted. Where nothing is to be paid, it is added to the loan left.</p>
+      )}
     </div>
   );
 }

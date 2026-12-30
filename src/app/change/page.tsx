@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { TermsForm } from "@/components/terms-form";
 import { getDb } from "@/db/client";
-import { openLoan } from "@/lib/loan/actions";
+import { openLoan, startsOn } from "@/lib/loan/actions";
 import { positionOn } from "@/lib/loan/book";
 import { addMonths, todayInIndia } from "@/lib/loan/dates";
 import { amountCarriedOver, monthsForEmi } from "@/lib/loan/engine";
@@ -22,9 +22,10 @@ export default async function ChangePage() {
   if (!position || position.closed || book.changeProposal) redirect("/");
 
   const amount = amountCarriedOver(position);
-  const left = Math.max(1, position.upcoming.filter((r) => r.total > 0).length);
+  const givenOn = startsOn(today, position.terms);
+  const left = Math.max(1, position.upcoming.length - position.holidayLeft);
   const start: Terms = {
-    ...position.terms, amount, givenOn: today, firstDueOn: position.upcoming[0]?.dueOn ?? addMonths(today, 1), instalments: left, holidayMonths: 0, emi: undefined,
+    ...position.terms, amount, givenOn, firstDueOn: position.upcoming[0]?.dueOn ?? addMonths(today, 1), instalments: left, holidayMonths: position.holidayLeft, emi: undefined,
   };
   // Keep an EMI they chose themselves, with the months it now takes.
   const { emi, prepayEffect } = position.terms;
@@ -42,7 +43,7 @@ export default async function ChangePage() {
         button="Suggest these terms"
         start={start}
         seen={null}
-        fixed={{ amount, givenOn: today }}
+        fixed={{ amount, givenOn }}
       />
     </>
   );

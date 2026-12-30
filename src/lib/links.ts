@@ -1,9 +1,9 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { hash } from "@node-rs/argon2";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { attempts, links, people, sessions } from "@/db/schema";
-import { bothPeople, newAccount, sha256, startSession, TOO_MANY, type Person, type Result, type Role } from "./accounts";
+import { bothPeople, isSetupCode, newAccount, sha256, startSession, TOO_MANY, type Person, type Result, type Role } from "./accounts";
 import { allowAttempt, clearAttempts } from "./attempts";
 import { lockHistory, readHistory, record } from "./history";
 import { openBook } from "./loan/book";
@@ -64,6 +64,7 @@ export async function acceptInvite(db: Db, token: string, input: { name: string;
 
   const passwordHash = await hash(parsed.data.password);
   return db.transaction(async (tx) => {
+    await lockHistory(tx);
     if (!(await useLink(tx, "invite", token))) return { ok: false, error: EXPIRED };
     const [borrower] = await tx
       .insert(people)
@@ -72,13 +73,14 @@ export async function acceptInvite(db: Db, token: string, input: { name: string;
       .returning();
     if (!borrower) return { ok: false, error: "The borrower has already joined. Sign in instead." };
     await record(tx, borrower, "account.created", { role: "borrower" });
-    return { ok: true, ...(await startSession(tx, borrower.id)) };
+    return { ok: true, ...(await startSession(tx, borrower)) };
   });
 }
 
 /** Each person makes the reset link for the other one, so no email service is needed. */
 export async function createReset(db: Db, by: Person): Promise<LinkResult> {
   return db.transaction(async (tx) => {
+    await lockHistory(tx);
     const both = await bothPeople(tx);
     const other = by.role === "lender" ? both.borrower : both.lender;
     if (!other) return { ok: false, error: "The borrower has not joined yet." };
@@ -98,6 +100,7 @@ export async function hasWaitingReset(db: Db, person: Person): Promise<boolean> 
 
 export async function cancelReset(db: Db, person: Person): Promise<void> {
   await db.transaction(async (tx) => {
+    await lockHistory(tx);
     const removed = await tx.delete(links).where(waitingReset(person.role)).returning();
     if (removed.length > 0) await record(tx, person, "reset.cancelled");
   });
@@ -121,11 +124,12 @@ export async function useReset(db: Db, token: string, password: string): Promise
 
   const passwordHash = await hash(parsed.data);
   return db.transaction(async (tx) => {
+    await lockHistory(tx);
     const used = await useLink(tx, "reset", token);
     const person = used && (await replacePassword(tx, used.role, passwordHash));
     if (!person) return { ok: false, error: EXPIRED };
     await record(tx, person, "account.password_reset", { linkMadeBy: link.madeBy });
-    return { ok: true, ...(await startSession(tx, person.id)) };
+    return { ok: true, ...(await startSession(tx, person)) };
   });
 }
 
@@ -142,15 +146,16 @@ export async function recoverLender(
   const parsed = newAccount.shape.password.safeParse(input.password);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the password." };
   if (!(await allowAttempt(db, "setup", visitor))) return { ok: false, error: TOO_MANY };
-  if (!expectedCode || expectedCode.length < 16 || !timingSafeEqual(sha256(input.setupCode.trim()), sha256(expectedCode))) {
+  if (!isSetupCode(input.setupCode, expectedCode)) {
     return { ok: false, error: "That setup code is not right." };
   }
   const passwordHash = await hash(parsed.data);
   return db.transaction(async (tx) => {
+    await lockHistory(tx);
     const lender = await replacePassword(tx, "lender", passwordHash);
     if (!lender) return { ok: false, error: "This copy has not been set up yet." };
     await record(tx, lender, "account.recovered");
     await clearAttempts(tx, "setup", visitor);
-    return { ok: true, ...(await startSession(tx, lender.id)) };
+    return { ok: true, ...(await startSession(tx, lender)) };
   });
 }

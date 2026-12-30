@@ -4,13 +4,14 @@ import type { Db } from "@/db/client";
 import { bothPeople, type Person } from "../accounts";
 import { lockHistory, readHistory, record, RULES, type Details, type HistoryEntry } from "../history";
 import { openBook, positionOn, type Book } from "./book";
-import { addMonths, isDay, todayInIndia, type Day } from "./dates";
-import { amountCarriedOver } from "./engine";
+import { daysBetween, isDay, showDay, todayInIndia, type Day } from "./dates";
+import { amountCarriedOver, couldClose, mostToPay } from "./engine";
 import { showMoney } from "./money";
 import { checkPast } from "./past";
-import { termsSchema, type Terms } from "./terms";
+import { newLoanProblem, termsSchema, type Terms } from "./terms";
 
-export type Outcome = { ok: true } | { ok: false; error: string };
+/** `ask` is a statement the person can tick to go ahead anyway. */
+export type Outcome = { ok: true } | { ok: false; error: string; ask?: string };
 type Entry = { action: string; details?: Details };
 type Situation = { book: Book; today: Day; person: Person; borrowerJoined: boolean };
 
@@ -78,10 +79,8 @@ export async function proposeTerms(db: Db, person: Person, input: Terms, seen: n
   const parsed = termsSchema.safeParse(input);
   if (!parsed.success) return no(firstProblem(parsed.error));
   return act(db, person, date, ({ book, today }) => {
-    const { givenOn } = parsed.data;
-    if (givenOn < addMonths(today, -120) || givenOn > addMonths(today, 12)) {
-      return no("The date the money is given must be within the last 10 years or the next year.");
-    }
+    const limit = newLoanProblem(parsed.data, today);
+    if (limit) return no(limit);
     if (book.loan) return no("The loan has already started. Suggest a change of terms instead.");
     if (!book.proposal && person.role !== "lender") return no("The lender writes the first terms.");
     if ((book.proposal?.seq ?? null) !== seen) return no(CHANGED);
@@ -104,13 +103,17 @@ const paymentInput = z.object({
   amount: z.number("Enter the amount, for example 5000.").int().min(1, "Enter the amount, for example 5000."),
   paidOn: z.string().refine(isDay, "Enter the date it was paid."),
   kind: z.enum(["instalment", "prepayment"]),
-  note: z.string().trim().max(200, "Keep the note under 200 characters."),
+  note: z.string().transform((note) => note.replaceAll("\0", "")).pipe(z.string().trim().max(200, "Keep the note under 200 characters.")),
 });
 
-export async function markPayment(db: Db, person: Person, input: z.input<typeof paymentInput>, date?: Day): Promise<Outcome> {
+/** The same money is easily marked by both people, sometimes a day or two apart. */
+export const looksLikeSame = (a: { amount: number; paidOn: Day }, b: { amount: number; paidOn: Day }): boolean =>
+  a.amount === b.amount && Math.abs(daysBetween(a.paidOn, b.paidOn)) <= 5;
+
+export async function markPayment(db: Db, person: Person, input: z.input<typeof paymentInput>, date?: Day, sure = false): Promise<Outcome> {
   const parsed = paymentInput.safeParse(input);
   if (!parsed.success) return no(firstProblem(parsed.error));
-  const { amount, paidOn } = parsed.data;
+  const { amount, paidOn, kind } = parsed.data;
   return act(db, person, date, ({ book, today }) => {
     const position = positionOn(book, today);
     if (!book.loan || !position) return no("The loan has not started yet.");
@@ -119,9 +122,31 @@ export async function markPayment(db: Db, person: Person, input: z.input<typeof 
     if (paidOn > today) return no("The payment date cannot be in the future.");
     const changedOn = book.changes.at(-1)?.on;
     if (changedOn && paidOn < changedOn) return no("Use a date on or after the day the terms last changed.");
-    if (paidOn < book.loan.terms.givenOn) return no("The payment date cannot be before the money was given.");
-    const most = Math.max(position.toClose, positionOn(book, paidOn)?.toClose ?? 0);
-    if (amount > most) return no(`That is more than the ${showMoney(most)} needed to close the loan.`);
+    if (paidOn < book.loan.terms.givenOn || (today < position.terms.givenOn)) return no("The payment date cannot be before the money was given.");
+    const then = positionOn(book, paidOn) ?? position;
+    const most = Math.max(mostToPay(position, kind), mostToPay(then, kind));
+    if (amount > most) {
+      return no(kind === "prepayment"
+        ? `That is more than the ${showMoney(most)} needed to close the loan.`
+        : `That is more than the ${showMoney(most)} still to be paid in all instalments.`);
+    }
+    if (!sure) {
+      const same = book.payments.find((p) => (p.status === "waiting" || p.status === "confirmed") && looksLikeSame(p, parsed.data));
+      if (same) {
+        return {
+          ok: false,
+          error: `A ${showMoney(same.amount)} payment dated ${showDay(same.paidOn)} is already recorded, marked by ${same.byName}.`,
+          ask: "This is a different payment, not the same one again.",
+        };
+      }
+      if (kind === "instalment" && couldClose(then, amount)) {
+        return {
+          ok: false,
+          error: `This is enough to close the loan, which took ${showMoney(then.toClose)} on ${showDay(paidOn)}. To close it, choose “Use the rest to lower or close the loan”.`,
+          ask: "Keep the loan running and hold the money for later instalments.",
+        };
+      }
+    }
     return { action: "payment.marked", details: parsed.data };
   });
 }
@@ -160,6 +185,9 @@ export async function answerPayment(db: Db, person: Person, seq: number, answer:
   });
 }
 
+/** New terms start today, or on the day the money is given if that is still ahead. */
+export const startsOn = (today: Day, terms: Terms): Day => (terms.givenOn > today ? terms.givenOn : today);
+
 /** New terms replace the unpaid amount from today. The amount itself is worked out, never typed in. */
 export async function proposeChange(db: Db, person: Person, input: Omit<Terms, "amount" | "givenOn">, forgive: number, date?: Day): Promise<Outcome> {
   return act(db, person, date, ({ book, today }) => {
@@ -171,7 +199,7 @@ export async function proposeChange(db: Db, person: Person, input: Omit<Terms, "
     const carriedOver = amountCarriedOver(position);
     if (!Number.isInteger(forgive) || forgive < 0 || forgive > carriedOver) return no(`You can forgive up to ${showMoney(carriedOver)}.`);
     // A fully forgiven loan has no amount left, so check the other terms against the old amount.
-    const parsed = termsSchema.safeParse({ ...input, amount: Math.max(100_00, carriedOver - forgive), givenOn: today });
+    const parsed = termsSchema.safeParse({ ...input, amount: Math.max(100_00, carriedOver - forgive), givenOn: startsOn(today, position.terms) });
     if (!parsed.success) return no(firstProblem(parsed.error));
     return { action: "change.proposed", details: { terms: { ...parsed.data, amount: carriedOver - forgive }, forgive, carriedOver } };
   });
@@ -190,6 +218,6 @@ export async function answerChange(db: Db, person: Person, seq: number, answer: 
     if (!position || amountCarriedOver(position) !== change.carriedOver || change.terms.firstDueOn <= today) {
       return no("The balance or dates have moved on since this was suggested. Decline it, then suggest it again.");
     }
-    return { action: "change.accepted", details: { proposal: seq, terms: { ...change.terms, givenOn: today }, forgive: change.forgive } };
+    return { action: "change.accepted", details: { proposal: seq, on: today, terms: { ...change.terms, givenOn: startsOn(today, position.terms) }, forgive: change.forgive } };
   });
 }

@@ -5,14 +5,14 @@ import { z } from "zod";
 import type { Db } from "@/db/client";
 import { people, sessions } from "@/db/schema";
 import { allowAttempt, clearAttempts } from "./attempts";
-import { record } from "./history";
+import { lockHistory, record } from "./history";
 
 export const SESSION_DAYS = 14;
 const MIN_SETUP_CODE = 16;
 
 export type Role = "lender" | "borrower";
 export type Person = { id: string; name: string; role: Role };
-export type Result = { ok: true; token: string; expiresAt: Date } | { ok: false; error: string };
+export type Result = { ok: true; token: string; expiresAt: Date; role: Role } | { ok: false; error: string };
 
 export const TOO_MANY = "Too many tries. Please wait 15 minutes, then try again.";
 export const sha256 = (text: string) => createHash("sha256").update(text).digest();
@@ -27,11 +27,17 @@ export async function needsSetup(db: Db): Promise<boolean> {
   return !lender;
 }
 
-export async function startSession(db: Db, personId: string): Promise<{ token: string; expiresAt: Date }> {
+export async function startSession(db: Db, person: { id: string; role: Role }): Promise<{ token: string; expiresAt: Date; role: Role }> {
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60_000);
-  await db.insert(sessions).values({ tokenHash: sha256(token).toString("hex"), personId, expiresAt });
-  return { token, expiresAt };
+  await db.insert(sessions).values({ tokenHash: sha256(token).toString("hex"), personId: person.id, expiresAt });
+  return { token, expiresAt, role: person.role };
+}
+
+/** Spaces around either code are ignored, because they are easily pasted by mistake. */
+export function isSetupCode(typed: string, expected = ""): boolean {
+  const code = expected.trim();
+  return code.length >= MIN_SETUP_CODE && timingSafeEqual(sha256(typed.trim()), sha256(code));
 }
 
 export async function createLender(
@@ -40,18 +46,19 @@ export async function createLender(
   expectedCode: string | undefined,
   visitor: string,
 ): Promise<Result> {
-  if (!expectedCode || expectedCode.length < MIN_SETUP_CODE) {
+  if ((expectedCode ?? "").trim().length < MIN_SETUP_CODE) {
     return { ok: false, error: `This copy has no setup code yet. Set SETUP_CODE to at least ${MIN_SETUP_CODE} characters, then restart or redeploy.` };
   }
   const parsed = newAccount.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the form." };
   if (!(await allowAttempt(db, "setup", visitor))) return { ok: false, error: TOO_MANY };
-  if (!timingSafeEqual(sha256(input.setupCode.trim()), sha256(expectedCode))) {
+  if (!isSetupCode(input.setupCode, expectedCode)) {
     return { ok: false, error: "That setup code is not right." };
   }
 
   const passwordHash = await hash(parsed.data.password);
   return db.transaction(async (tx) => {
+    await lockHistory(tx);
     const [lender] = await tx
       .insert(people)
       .values({ role: "lender", name: parsed.data.name, passwordHash })
@@ -60,7 +67,7 @@ export async function createLender(
     if (!lender) return { ok: false, error: "This copy already has a lender. Sign in instead." };
     await record(tx, lender, "account.created", { role: "lender" });
     await clearAttempts(tx, "setup", visitor);
-    return { ok: true, ...(await startSession(tx, lender.id)) };
+    return { ok: true, ...(await startSession(tx, lender)) };
   });
 }
 
@@ -77,10 +84,12 @@ export async function signIn(db: Db, input: { role: Role; password: string }, vi
   if (!person || !matches) return { ok: false, error: "That password is not right." };
 
   return db.transaction(async (tx) => {
+    // Always the first lock, so two actions can never wait for each other.
+    await lockHistory(tx);
     await clearAttempts(tx, action, visitor);
     await tx.delete(sessions).where(lt(sessions.expiresAt, new Date()));
     await record(tx, person, "account.signed_in");
-    return { ok: true, ...(await startSession(tx, person.id)) };
+    return { ok: true, ...(await startSession(tx, person)) };
   });
 }
 
@@ -102,6 +111,7 @@ export async function signOut(db: Db, token: string): Promise<void> {
   const person = await findPerson(db, token);
   if (!person) return;
   await db.transaction(async (tx) => {
+    await lockHistory(tx);
     const ended = await tx.delete(sessions).where(eq(sessions.tokenHash, sha256(token).toString("hex"))).returning();
     if (ended.length > 0) await record(tx, person, "account.signed_out");
   });

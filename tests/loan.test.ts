@@ -138,6 +138,18 @@ group("payments", () => {
     expect(await attempt(100, "2025-12-31")).toMatchObject(problem("before the money"));
     expect(await attempt(7_00_000_00, "2026-02-01")).toMatchObject(problem("more than"));
   });
+  test("the same money marked by both people is questioned, a second payment is allowed", async () => {
+    await answerPayment(db, lender, await mark(borrower, 6000, "2026-02-01"), "confirm", "", "2026-02-01");
+    const again = { amount: 6_000_00, paidOn: "2026-02-03", kind: "instalment" as const, note: "" };
+    expect(await markPayment(db, lender, again, "2026-02-03")).toMatchObject({ ...problem("already recorded, marked by Ravi"), ask: expect.any(String) });
+    expect(await markPayment(db, lender, again, "2026-02-03", true)).toEqual({ ok: true });
+  });
+  test("enough to close is questioned before it is kept for later instalments", async () => {
+    const kept = { amount: 6_10_000_00, paidOn: "2026-01-15", kind: "instalment" as const, note: "" };
+    expect(await markPayment(db, borrower, kept, "2026-01-15")).toMatchObject({ ...problem("enough to close the loan, which took ₹6,06,000"), ask: expect.any(String) });
+    expect(await markPayment(db, borrower, { ...kept, kind: "prepayment" }, "2026-01-15")).toMatchObject(problem("more than the ₹6,06,000"));
+    expect(await markPayment(db, borrower, kept, "2026-01-15", true)).toEqual({ ok: true });
+  });
   test("both must agree to cancel a confirmed payment", async () => {
     const seq = await mark(borrower, 6000, "2026-02-01");
     await answerPayment(db, lender, seq, "confirm", "", "2026-02-01");
@@ -173,7 +185,7 @@ group("automatic charges", () => {
     await openLoan(db, "2026-03-10");
     await answerPayment(db, lender, seq, "confirm", "", "2026-03-10");
     const { entries, book } = await openLoan(db, "2026-03-10");
-    expect(describe(entries.at(-1)!)).toBe("took back ₹6,000 of unpaid interest joined to the loan and ₹60 of interest on overdue money, because the payments changed");
+    expect(describe(entries.at(-1)!)).toBe("took back ₹60 of interest on overdue money; took ₹6,000 of unpaid interest back out of the loan; worked the charges out again from the confirmed payments");
     expect(book.charged.size).toBe(0);
     expect(positionOn(book, "2026-03-10")!.dueNow).toBe(6_000_00);
   });
@@ -245,11 +257,32 @@ group("a loan that began earlier", () => {
     const tryWith = (past: unknown) => proposeTerms(db, lender, terms, null, "2026-05-02", past);
     expect(await tryWith([paid("2025-12-31", 6000)])).toMatchObject(problem("before the money was given"));
     expect(await tryWith([paid("2026-05-03", 6000)])).toMatchObject(problem("in the future"));
-    expect(await tryWith([paid("2026-02-01", 9_00_000)])).toMatchObject(problem("more than the ₹6,06,000"));
+    expect(await tryWith([paid("2026-02-01", 9_00_000)])).toMatchObject(problem("more than the ₹6,72,000"));
     expect(await tryWith([paid("2026-02-01", 0)])).toMatchObject(problem("Enter the amount"));
     expect(await tryWith([paid("", 100)])).toMatchObject(problem("Enter the date"));
     expect((await tryWith(null)).ok).toBe(false);
   });
+});
+
+test("terms changed before the money is given do not start interest early", async () => {
+  const later = { ...terms, givenOn: "2026-06-01", firstDueOn: "2026-07-01" };
+  await proposeTerms(db, lender, later, null, "2026-01-01");
+  await acceptInvite(db, tokenOf(await createInvite(db, lender)), BORROWER);
+  borrower = (await bothPeople(db)).borrower!;
+  await acceptTerms(db, borrower, (await latest()).proposal!.seq, "2026-01-01");
+  expect(await proposeChange(db, lender, { ...later, yearlyRate: 600 }, 0, "2026-01-02")).toEqual({ ok: true });
+  const { seq } = (await openLoan(db, "2026-01-03")).book.changeProposal!;
+  expect(await answerChange(db, borrower, seq, "accept", "2026-01-03")).toEqual({ ok: true });
+  const { book } = await openLoan(db, "2026-05-31");
+  expect(positionOn(book, "2026-05-31")).toMatchObject({ dueNow: 0, balance: 6_00_000_00, terms: { givenOn: "2026-06-01" } });
+  expect(positionOn(book, "2026-07-01")).toMatchObject({ dueNow: 3_000_00 });
+  expect(await markPayment(db, borrower, { amount: 100, paidOn: "2026-05-01", kind: "instalment", note: "" }, "2026-05-31")).toMatchObject(problem("before the money"));
+});
+
+test("a proposal remembers the version it replaced", async () => {
+  await join();
+  await proposeTerms(db, borrower, { ...terms, compound: false }, (await latest()).proposal!.seq, "2026-01-01");
+  expect((await latest()).proposal).toMatchObject({ terms: { compound: false }, before: { terms: { compound: true } } });
 });
 
 group("changing terms later", () => {

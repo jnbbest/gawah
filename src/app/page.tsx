@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { ActionForm } from "@/components/action-form";
 import { LinkMaker } from "@/components/link-maker";
 import { MarkPayment, OpenPayments, PaymentList } from "@/components/payments";
-import { PastSummary } from "@/components/past-view";
+import { DueBreakdown, PastSummary } from "@/components/past-view";
 import { MissedExample, PlanSummary, PlanTable, TermsList } from "@/components/terms-view";
 import { getDb } from "@/db/client";
 import { bothPeople, type Person } from "@/lib/accounts";
@@ -12,9 +12,9 @@ import { needsDownload } from "@/lib/download";
 import { findBrokenEntry, type HistoryEntry } from "@/lib/history";
 import { hasWaitingReset } from "@/lib/links";
 import { openLoan } from "@/lib/loan/actions";
-import { positionOn, type Book, type ChangeProposal } from "@/lib/loan/book";
-import { addDays, showDay, todayInIndia } from "@/lib/loan/dates";
-import { monthInterest, previewPlan, unpaidOn, type Snapshot } from "@/lib/loan/engine";
+import { costOfWaiting, positionOn, type Book, type ChangeProposal } from "@/lib/loan/book";
+import { showDay, todayInIndia } from "@/lib/loan/dates";
+import { previewPlan, unpaidOn, type Snapshot } from "@/lib/loan/engine";
 import { showMoney } from "@/lib/loan/money";
 import { requirePerson, siteAddress } from "@/lib/request";
 import { acceptTermsAction, answerChangeAction, cancelResetAction, inviteLinkAction, resetLinkAction, signOutAction } from "./actions";
@@ -93,9 +93,9 @@ function Agreement({ me, other, book, today }: { me: Person; other?: Person; boo
         />
       )}
       <PlanSummary rows={rows} terms={proposal.terms} />
-      <TermsList terms={proposal.terms} />
+      <TermsList terms={proposal.terms} before={proposal.before?.terms} />
       <MissedExample rows={rows} terms={proposal.terms} />
-      <PastSummary terms={proposal.terms} paid={proposal.paid} today={today} />
+      <PastSummary terms={proposal.terms} paid={proposal.paid} today={today} before={proposal.before?.paid} />
       <details className="mt-3">
         <summary className="text-link">See every monthly payment</summary>
         <PlanTable rows={rows} />
@@ -119,15 +119,17 @@ function RunningLoan(props: { me: Person; other: Person; book: Book; position: S
   const open = book.payments.filter((p) => p.status === "waiting" || p.cancelAskedBy);
   const next = position.upcoming.find((r) => r.total > 0);
   const nextAmount = next ? Math.max(0, next.total - position.credit) : 0;
+  const notGiven = position.terms.givenOn > today;
   const owe = me.role === "borrower" ? "You owe" : `${other.name} owes`;
 
   return (
     <>
-      <h1>{position.closed ? "This loan is fully paid" : `${owe} ${showMoney(position.balance + position.fees)}`}</h1>
+      <h1>{position.closed ? "This loan is fully paid" : notGiven ? `The loan starts on ${showDay(position.terms.givenOn)}` : `${owe} ${showMoney(position.balance + position.fees)}`}</h1>
       <p className="mt-2 text-muted">
         {position.closed
           ? "Nothing more is owed. Download the full history and keep it."
-          : `${showMoney(position.balance)} of the loan${position.fees ? ` and ${showMoney(position.fees)} in late fees` : ""}, counting confirmed payments only.`}
+          : notGiven ? `You both agreed. ${showMoney(position.balance)} is to be given that day, and nothing is owed before then.`
+          : `${showMoney(position.balance)} of the loan${position.fees ? ` and ${showMoney(position.fees)} in late fees` : ""}, counting confirmed payments only.${position.monthInProgress > 0 ? " This month's interest is added on its due date." : ""}`}
         {position.credit > 0 && (position.closed
           ? ` ${showMoney(position.credit)} was paid beyond what was owed and should go back to the borrower.`
           : ` ${showMoney(position.credit)} is already paid towards the next instalment.`)}
@@ -142,21 +144,22 @@ function RunningLoan(props: { me: Person; other: Person; book: Book; position: S
           <div>
             <dt className="text-sm text-muted">{next ? `Next, on ${showDay(next.dueOn)}` : "Next"}</dt>
             <dd className="text-xl font-semibold">{next ? showMoney(nextAmount) : "–"}</dd>
+            {next && position.dueNow > 0 && <dd className="text-sm text-muted">if what is due now is paid first</dd>}
           </div>
         </dl>
       )}
 
-      <LateNotice position={position} today={today} waiting={open.some((p) => p.status === "waiting")} />
-      {book.changeProposal && <ChangeRequest change={book.changeProposal} me={me} other={other} leftOut={position.monthInProgress} />}
+      <LateNotice book={book} position={position} today={today} waiting={open.some((p) => p.status === "waiting")} />
+      {book.changeProposal && <ChangeRequest change={book.changeProposal} me={me} other={other} leftOut={position.monthInProgress} now={position.terms} />}
       {open.length > 0 && (
         <Section title={open.length === 1 ? "1 payment needs an answer" : `${open.length} payments need an answer`}>
-          <OpenPayments payments={open} me={me.id} other={other.name} />
+          <OpenPayments payments={open} all={book.payments} prepayCharge={position.terms.prepayCharge} me={me.id} other={other.name} />
         </Section>
       )}
 
-      {!position.closed && !book.changeProposal && (
+      {!position.closed && !notGiven && !book.changeProposal && (
         <Section title="Mark a payment">
-          <MarkPayment today={today} suggested={position.dueNow || nextAmount} toClose={position.toClose} lender={me.role === "lender"} />
+          <MarkPayment today={today} suggested={position.dueNow || nextAmount} toClose={position.toClose} closingCharge={position.closingCharge} prepayCharge={position.terms.prepayCharge} lender={me.role === "lender"} />
         </Section>
       )}
       {!position.closed && (
@@ -178,6 +181,12 @@ function RunningLoan(props: { me: Person; other: Person; book: Book; position: S
           <summary className="text-link">{book.changes.length ? "See the current terms" : "See the terms"}</summary>
           <TermsList terms={position.terms} />
         </details>
+        {book.loan && [book.loan.terms, ...book.changes.map((c) => c.terms)].slice(0, -1).map((terms, index) => (
+          <details key={index} className="mt-1">
+            <summary className="text-link">{index === 0 ? "See the first terms" : `See the terms from change ${index}`}</summary>
+            <TermsList terms={terms} />
+          </details>
+        ))}
         {!position.closed && !book.changeProposal && <Link className="text-link" href="/change">Suggest a change of terms</Link>}
       </Section>
     </>
@@ -188,7 +197,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return <section className="mt-10"><h2>{title}</h2>{children}</section>;
 }
 
-function LateNotice({ position, today, waiting }: { position: Snapshot; today: string; waiting: boolean }) {
+function LateNotice({ book, position, today, waiting }: { book: Book; position: Snapshot; today: string; waiting: boolean }) {
   const { terms } = position;
   const inGrace = position.dues.filter((d) => !d.isLate && !d.settledOn && unpaidOn(d) > 0 && d.dueOn < today);
   if (position.late === 0 && inGrace.length === 0) return null;
@@ -197,14 +206,14 @@ function LateNotice({ position, today, waiting }: { position: Snapshot; today: s
       {position.late > 0 && (
         <p><strong>{showMoney(position.late)} is late.</strong> {terms.yearlyRate > 0 ? "Interest is added to it every month until it is paid." : "Please agree how to catch up."}</p>
       )}
+      <DueBreakdown position={position} />
       {inGrace.map((due) => {
         const unpaid = unpaidOn(due);
-        const interest = due.interest + due.extra - due.paidInterest - due.paidExtra;
-        const cost = monthInterest(due.principal - due.paidPrincipal + (terms.compound ? interest : 0), terms.yearlyRate) + terms.lateFee;
+        const { pay, by, extra } = costOfWaiting(book, position, due);
         return (
           <p key={due.dueOn}>
-            <strong>{showMoney(unpaid)} was due on {showDay(due.dueOn)}.</strong> Pay it by {showDay(addDays(due.lateFrom, -1))}
-            {cost > 0 ? ` to avoid ${showMoney(cost)} extra` : ""}.
+            <strong>{showMoney(unpaid)} was due on {showDay(due.dueOn)}.</strong> Pay {pay > unpaid ? `${showMoney(pay)}, which includes older money due,` : "it"} by {showDay(by)}
+            {extra > 0 ? ` to avoid ${showMoney(extra)} extra` : ""}.
           </p>
         );
       })}
@@ -213,7 +222,7 @@ function LateNotice({ position, today, waiting }: { position: Snapshot; today: s
   );
 }
 
-function ChangeRequest({ change, me, other, leftOut }: { change: ChangeProposal; me: Person; other: Person; leftOut: number }) {
+function ChangeRequest({ change, me, other, leftOut, now }: { change: ChangeProposal; me: Person; other: Person; leftOut: number; now: Snapshot["terms"] }) {
   const mine = change.byId === me.id;
   const rows = change.terms.amount > 0 ? previewPlan(change.terms) : [];
   const answer = (value: string, button: string, look: "main" | "second") => (
@@ -229,7 +238,7 @@ function ChangeRequest({ change, me, other, leftOut }: { change: ChangeProposal;
         {change.terms.amount > 0 ? `The new terms cover ${showMoney(change.terms.amount)}.` : "The loan would be closed."}
       </p>
       {leftOut > 0 && <p className="mt-2">If accepted today, {showMoney(leftOut)} of interest for the unfinished month is left out.</p>}
-      {rows.length > 0 && <><PlanSummary rows={rows} terms={change.terms} /><TermsList terms={change.terms} /></>}
+      {rows.length > 0 && <><PlanSummary rows={rows} terms={change.terms} /><TermsList terms={change.terms} before={now} /></>}
       {mine ? <>{answer("withdraw", "Withdraw the suggestion", "second")}</> : <>{answer("accept", "Accept the new terms", "main")}{answer("decline", "Decline", "second")}</>}
     </Section>
   );
@@ -240,11 +249,11 @@ function Downloads({ ask }: { ask: boolean }) {
     <section className={ask ? "mt-10 rounded-lg bg-leaf-soft px-4 py-4" : "mt-10"}>
       <h2>{ask ? "Save your copy" : "Your copy"}</h2>
       <p className="mt-1 text-muted">
-        {ask ? "The loan started or a payment was confirmed since your last download. " : ""}Keep the full history somewhere safe. It shows what you both agreed if this site is ever lost or changed.
+        {ask ? "You both agreed something new since your last download. " : ""}Keep the full history somewhere safe. It shows what you both agreed if this site is ever lost or changed.
       </p>
       <div className="mt-3 grid grid-cols-2 gap-3">
-        <a className="button-second" href="/download/pdf" download>Download PDF</a>
-        <a className="button-second" href="/download/json" download>Download data</a>
+        <a className="button-second" href="/download/pdf">Download PDF</a>
+        <a className="button-second" href="/download/json">Download data</a>
       </div>
     </section>
   );
@@ -282,7 +291,9 @@ function reminder(me: Person, other: Person, book: Book, position: Snapshot, sit
   const mineWaiting = book.payments.findLast((p) => p.status === "waiting" && p.byId === me.id);
   if (mineWaiting) return `Hi ${other.name}, I marked a payment of ${showMoney(mineWaiting.amount)} for ${showDay(mineWaiting.paidOn)} in Gawah. Could you please confirm it? ${site}`;
   const next = position.upcoming.find((r) => r.total > 0);
-  const what = position.dueNow > 0
+  const what = position.terms.givenOn > todayInIndia()
+    ? `${showMoney(position.balance)} is to be given on ${showDay(position.terms.givenOn)}`
+    : position.dueNow > 0
     ? `${showMoney(position.dueNow)} is due on our loan`
     : next ? `the next payment of ${showMoney(Math.max(0, next.total - position.credit))} is due on ${showDay(next.dueOn)}` : "here is our loan record";
   return me.role === "lender"

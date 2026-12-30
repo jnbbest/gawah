@@ -84,7 +84,7 @@ test("the block ends after 15 minutes, even if tries continued", async () => {
 
 test("many visitors together also reach a limit", async () => {
   const action = "sign-in:lender";
-  await db.insert(attempts).values(Array.from({ length: 50 }, (_, i) => ({ action, visitor: `v${i}`, at: new Date() })));
+  await db.insert(attempts).values(Array.from({ length: 200 }, (_, i) => ({ action, visitor: `v${i}`, at: new Date() })));
   expect(await allowAttempt(db, action, "someone new")).toBe(false);
   // A device that has signed in before is not locked out by strangers.
   expect(await allowAttempt(db, action, `${KNOWN_DEVICE}abc`)).toBe(true);

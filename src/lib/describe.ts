@@ -25,7 +25,7 @@ export function describe({ action, details }: Pick<HistoryEntry, "action" | "det
     case "change.declined": return "declined the suggested change of terms";
     case "change.withdrawn": return "withdrew the suggested change of terms";
     case "payment.marked":
-      return `marked a ${showMoney(d.amount)} ${d.kind === "prepayment" ? "early payment" : "payment"} dated ${showDay(d.paidOn)}${d.note ? `: “${d.note}”` : ""}`;
+      return `marked a ${showMoney(d.amount)} payment dated ${showDay(d.paidOn)}${d.kind === "prepayment" ? ", with anything beyond what was due lowering the loan" : ""}${d.note ? `: “${d.note}”` : ""}`;
     case "payment.confirmed": return `confirmed ${payment()}`;
     case "payment.rejected": return `rejected ${payment()}: “${d.reason}”`;
     case "payment.withdrawn": return `withdrew ${payment()}`;
@@ -48,8 +48,9 @@ function already(paid: { paidOn: string; amount: number }[] = []): string {
 const CHARGE_NAMES: Record<string, string> = {
   interest_joined: "unpaid interest joined to the loan",
   extra_interest: "interest on overdue money",
-  late_fee: "late fee",
+  late_fee: "late fees",
   holiday_interest: "holiday interest",
+  prepay_charge: "charges for paying early",
 };
 
 function describeCharge(d: Record<string, any>): string {
@@ -58,6 +59,7 @@ function describeCharge(d: Record<string, any>): string {
   switch (d.type) {
     case "interest_joined": return `joined ${amount} of unpaid interest, due ${showDay(d.dueOn)}, to the loan: ${sum}`;
     case "extra_interest": return `added ${amount}, the interest on ${showMoney(d.before)} overdue for the month ending ${showDay(d.dueOn)}`;
+    case "prepay_charge": return `took the agreed ${amount} charge for paying ${showMoney(d.before)} of the loan early`;
     case "late_fee": return `added a ${amount} late fee for the instalment due ${showDay(d.dueOn)}`;
     default: return `added ${amount} interest for the holiday month ending ${showDay(d.dueOn)}: ${sum}`;
   }
@@ -65,7 +67,7 @@ function describeCharge(d: Record<string, any>): string {
 
 type Reversed = { type: string; amount: number };
 
-/** Totals by kind, such as "₹6,000 of unpaid interest joined to the loan and ₹60 of interest on overdue money". */
+/** Totals by kind, such as "₹60 of interest on overdue money and ₹200 of late fee". */
 function totals(charges: Reversed[]): string {
   const sums = new Map<string, number>();
   for (const { type, amount } of charges) sums.set(type, (sums.get(type) ?? 0) + amount);
@@ -75,8 +77,16 @@ function totals(charges: Reversed[]): string {
 
 function describeRules(added: (Reversed & Record<string, any>)[], reversed: Reversed[]): string {
   const parts: string[] = [];
-  if (reversed.length > 0) parts.push(`took back ${totals(reversed)}, because the payments changed`);
-  if (added.length > 3) parts.push(`added ${totals(added)}, in ${added.length} steps listed in the data download`);
-  else parts.push(...added.map(describeCharge));
+  const isNew = (c: Reversed) => c.type !== "interest_joined";
+  const sum = (charges: Reversed[]) => showMoney(charges.reduce((total, c) => total + c.amount, 0));
+  if (reversed.some(isNew)) parts.push(`took back ${totals(reversed.filter(isNew))}`);
+  if (reversed.some((c) => !isNew(c))) parts.push(`took ${sum(reversed.filter((c) => !isNew(c)))} of unpaid interest back out of the loan`);
+  if (reversed.length > 0) parts.push("worked the charges out again from the confirmed payments");
+  if (added.length > 3) {
+    if (added.some(isNew)) parts.push(`added ${totals(added.filter(isNew))}`);
+    // Joining does not add money: it is interest already owed that now earns interest too.
+    if (added.some((c) => !isNew(c))) parts.push(`joined ${sum(added.filter((c) => !isNew(c)))} of interest already owed to the loan`);
+    parts.push(`${added.length} steps, listed in the data download`);
+  } else parts.push(...added.map(describeCharge));
   return parts.join("; ");
 }

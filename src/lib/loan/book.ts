@@ -3,8 +3,8 @@
  * There is no separate table of payments or terms that could disagree with the history.
  */
 import type { HistoryEntry } from "../history";
-import type { Day } from "./dates";
-import { runLoan, type Change, type Snapshot } from "./engine";
+import { addDays, addMonths, type Day } from "./dates";
+import { runLoan, unpaidOn, type Change, type Due, type Payment, type Snapshot } from "./engine";
 import { pastSeq, type PastPayment } from "./past";
 import type { Terms } from "./terms";
 
@@ -31,7 +31,7 @@ export type ChangeProposal = Proposal & { forgive: number; carriedOver: number }
 
 export type Book = {
   /** Terms waiting for an answer before the loan starts. */
-  proposal: (Proposal & { paid: PastPayment[] }) | null;
+  proposal: (Proposal & { paid: PastPayment[]; /** The version it replaced, to point out what changed. */ before: { terms: Terms; paid: PastPayment[] } | null }) | null;
   /** Terms both accepted at the start. */
   loan: { terms: Terms; acceptedAt: Date } | null;
   changeProposal: ChangeProposal | null;
@@ -56,7 +56,7 @@ export function openBook(entries: HistoryEntry[]): Book {
     const by = { byId: actorId ?? "", byName: actorName };
     switch (action) {
       case "loan.proposed":
-        book.proposal = { seq, terms: d.terms, paid: d.paid ?? [], ...by };
+        book.proposal = { seq, terms: d.terms, paid: d.paid ?? [], before: book.proposal && { terms: book.proposal.terms, paid: book.proposal.paid }, ...by };
         break;
       case "loan.accepted":
         if (book.proposal) {
@@ -74,7 +74,7 @@ export function openBook(entries: HistoryEntry[]): Book {
         book.changeProposal = { seq, terms: d.terms, forgive: d.forgive, carriedOver: d.carriedOver, ...by };
         break;
       case "change.accepted":
-        book.changes.push({ seq, on: d.terms.givenOn, terms: d.terms, forgive: d.forgive });
+        book.changes.push({ seq, on: d.on ?? d.terms.givenOn, terms: d.terms, forgive: d.forgive });
         book.changeProposal = null;
         break;
       case "change.declined":
@@ -116,8 +116,23 @@ export function openBook(entries: HistoryEntry[]): Book {
 }
 
 /** The loan's position on a day, or null before both people have agreed. */
-export function positionOn(book: Book, day: Day): Snapshot | null {
+export function positionOn(book: Book, day: Day, extra: Payment[] = []): Snapshot | null {
   if (!book.loan) return null;
   const confirmed = book.payments.filter((p) => p.status === "confirmed");
-  return runLoan(book.loan.terms, confirmed, book.changes, day);
+  return runLoan(book.loan.terms, [...confirmed, ...extra], book.changes, day);
+}
+
+const owed = (s: Snapshot | null) => (s ? s.balance + s.fees - s.credit : 0);
+
+/** What letting a grace period end would cost, found by running the loan both ways. */
+export function costOfWaiting(book: Book, position: Snapshot, due: Due): { pay: number; by: Day; extra: number } {
+  const pay = position.dues.filter((d) => d.dueOn <= due.dueOn).reduce((sum, d) => sum + unpaidOn(d), 0);
+  const by = addDays(due.lateFrom, -1);
+  // Interest shows up on a monthly date, so look on the first one after the grace period if none has passed yet.
+  let month = 0;
+  while (addMonths(position.terms.firstDueOn, month) <= due.dueOn) month++;
+  const nextMonth = addMonths(position.terms.firstDueOn, month);
+  const day = nextMonth > due.lateFrom ? nextMonth : due.lateFrom;
+  const paid = positionOn(book, day, [{ seq: Number.MAX_SAFE_INTEGER, paidOn: by, amount: pay, kind: "instalment" }]);
+  return { pay, by, extra: Math.max(0, owed(positionOn(book, day)) - owed(paid) - pay) };
 }

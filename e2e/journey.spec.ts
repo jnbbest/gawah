@@ -91,6 +91,32 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
     await expect(asha.getByText("Enter the date of each payment.")).toBeVisible();
     await clean(asha, "02d-past");
     await press(asha, "Remove extra payment 1");
+    // Corrections survive retyping the count, and the list survives a visit to another repayment style.
+    await paidCount.fill("");
+    await paidCount.fill("2");
+    await paidCount.fill("1");
+    await expect(asha.getByLabel("Date instalment 1 was paid")).toHaveValue(addDays(today, -38));
+    await style.selectOption("interest_only");
+    await style.selectOption("emi");
+    await expect(emi).toHaveValue("50000");
+    await expect(months).toHaveValue("13");
+    await expect(paidCount).toHaveValue("1");
+    await expect(asha.getByLabel("Date instalment 1 was paid")).toHaveValue(addDays(today, -38));
+    // A two-digit year is refused straight away instead of building a plan from the year 26.
+    const given = asha.getByLabel("Date the money is given");
+    await given.fill("0026-01-01");
+    await expect(asha.getByText("Check that the year has 4 digits.", { exact: false })).toBeVisible();
+    await given.fill(addDays(today, -70));
+    await expect(paidCount).toHaveValue("1");
+    // An empty box in a closed section opens it when saving.
+    const options = asha.getByText("Missed payments, paying early and more");
+    await options.click();
+    await asha.getByRole("textbox", { name: "Grace days" }).fill("");
+    await options.click();
+    await press(asha, "Save these terms");
+    await expect(asha.getByRole("textbox", { name: "Grace days" })).toBeVisible();
+    await asha.getByRole("textbox", { name: "Grace days" }).fill("30");
+    await options.click();
     // Saved and opened again, a chosen EMI is still there.
     await press(asha, "Save these terms");
     await heading(asha, "Invite the borrower");
@@ -135,6 +161,7 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
     await heading(ravi, "Waiting for Asha");
     await asha.goto("/");
     await heading(asha, "Ravi suggested these terms");
+    await expect(asha.getByText("Changed. Before: None")).toBeVisible();
     await clean(asha, "05-accept");
     await asha.getByRole("checkbox").check();
     await press(asha, "Accept and start the loan");
@@ -159,13 +186,19 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
     await ravi.getByLabel("Note").fill("UPI 1234");
     await press(ravi, "Mark payment");
     await expect(ravi.getByText("Waiting for Asha to confirm.", { exact: false })).toBeVisible();
+    // Marking the same money again is questioned.
+    await ravi.getByLabel("Amount").fill("6000");
+    await ravi.getByLabel("Date it was paid").fill(addDays(today, -35));
+    await press(ravi, "Mark payment");
+    await expect(ravi.getByText("is already recorded, marked by Ravi", { exact: false })).toBeVisible();
+    await expect(ravi.getByText("This is a different payment, not the same one again.")).toBeVisible();
     await expect(ravi.getByRole("button", { name: "Confirm payment" })).toHaveCount(0);
     await asha.goto("/");
     await clean(asha, "07-confirm");
     await press(asha, "Confirm payment");
     await expect(asha.getByRole("heading", { name: "Save your copy" })).toBeVisible();
-    await expect(asha.getByText(/took back .*₹6,000/)).toBeVisible();
-    await expect(asha.getByText(/₹100 of late fee/)).toBeVisible();
+    await expect(asha.getByText(/took ₹6,000 of unpaid interest back out/)).toBeVisible();
+    await expect(asha.getByText(/₹100 of late fees/)).toBeVisible();
     await expect(asha.getByText("Every entry matches the one before it.", { exact: false })).toBeVisible();
   });
 

@@ -40,7 +40,7 @@ Status: agreed on 2026-12-28 and built. Details settled while building are at th
 - Without compounding it would be ₹6,18,000, so compounding adds ₹180.60.
 
 **Details**
-- **Order of payment:** late fees, then interest due, then the loan balance. Part payments are allowed, and only interest still unpaid joins the balance.
+- **Order of payment:** the oldest instalment is finished first, as banks do: its late fee, then its interest, then its loan part. Only then does money go to the next instalment. A full instalment paid within its grace period therefore never costs extra. Part payments are allowed, and only interest still unpaid joins the balance.
 - **Late fees** stay separate. They never join the balance or earn interest.
 - **Dates:** the date paid is what counts, not the date confirmed. If a payment made in time is confirmed after day 30, the app reverses the added interest with a new history entry.
 - **Catching up:** the missed instalment stays overdue and the normal instalment does not change. Paying everything overdue, with the extra interest, puts the loan back on schedule. Anything left over is due with the last instalment, unless both agree new terms.
@@ -80,13 +80,18 @@ Status: agreed on 2026-12-28 and built. Details settled while building are at th
 - **Compounding switched off:** unpaid interest earns nothing, but the unpaid loan part still earns normal interest.
 - **One payment at the end:** interest is counted each month on the loan amount and does not compound before the due date, because nothing was missed.
 - **Paying more than is due:** the payer chooses to keep the rest for the next instalment or to lower the loan now.
-- **Paying everything:** once a payment covers the whole closing amount, the loan closes, whichever option was chosen.
+- **Paying everything:** the loan closes only when the payer chooses to use the money to lower or close it. Money kept for later instalments never closes the loan and never costs an early-payment charge. The app asks when the amount would be enough to close.
+- **Late money and closing:** interest on overdue money is counted only on monthly dates, so settling it the day before saves that month, whether or not the loan is closed too.
+- **Chosen EMI:** it stays exactly as typed. Paise left over from rounding join the last payment.
+- **Same money marked twice:** the app asks when the same amount is already recorded within 5 days.
+- **Late fee:** the full fee applies if any part of the instalment is unpaid after the grace period, even ₹1.
 - **Automatic entries:** charges worked out together are written as one entry, so the history stays readable.
 - **Older loans:** when the money was given in the past, the terms also list the payments already made, with dates. Both people agree to them together with the terms, and anything not paid is counted as missed under the same rules.
 - **Loan date:** within the last 10 years or the next year.
 - **Unwanted reset link:** the person it is for sees a warning and can cancel it.
 - **Closing early:** the month in progress is charged in full, unless it started that day.
 - **Late fee:** only for an instalment with planned money unpaid, never for leftover extra interest alone.
-- **Changing terms:** everything unpaid, including late fees, moves to the new terms from the day they are accepted. Interest for the unfinished month is not added.
+- **Changing terms:** everything unpaid, including late fees, moves to the new terms from the day they are accepted. Interest for the unfinished month is not added. If the money has not been given yet, the day it is given stays the same.
 - **Confirmed by mistake:** either person can ask to cancel a confirmed payment, and the other must agree.
+- **Password tries:** 5 wrong tries per device in 15 minutes, and 200 by all unknown devices together. A stranger making that many tries could briefly keep a new phone out. Devices that person has used before are not affected.
 - **Lender locked out:** the setup code can set a new lender password. It is recorded in the history.

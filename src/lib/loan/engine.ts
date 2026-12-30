@@ -46,15 +46,24 @@ export type Due = {
 /** Something the agreed rules added by themselves. The key stays the same on every replay. */
 export type Charge = {
   key: string;
-  type: "interest_joined" | "extra_interest" | "late_fee" | "holiday_interest";
+  type: "interest_joined" | "extra_interest" | "late_fee" | "holiday_interest" | "prepay_charge";
   on: Day;
   dueOn: Day;
   amount: Paise;
-  /** The amount it was added to: the loan, or for extra interest the overdue money it was counted on. */
+  /** The amount it was added to: the loan, or the overdue money or early payment it was counted on. */
   before: Paise;
 };
 
-export type PlanRow = { dueOn: Day; principal: Paise; interest: Paise; total: Paise; balance: Paise };
+export type PlanRow = {
+  dueOn: Day;
+  principal: Paise;
+  /** Interest to pay on this date. */
+  interest: Paise;
+  /** Interest counted for this month, even when it joins the loan or is paid later. */
+  monthInterest: Paise;
+  total: Paise;
+  balance: Paise;
+};
 
 export type Snapshot = {
   /** Loan amount still owed, including unpaid interest that is already due. Late fees are separate. */
@@ -70,10 +79,14 @@ export type Snapshot = {
   monthInProgress: Paise;
   /** Amount that would close the loan today. */
   toClose: Paise;
+  /** The part of toClose that is the agreed charge for paying early. */
+  closingCharge: Paise;
   closed: boolean;
   dues: Due[];
   charges: Charge[];
   upcoming: PlanRow[];
+  /** Holiday months still to come. They are part of upcoming too. */
+  holidayLeft: number;
   terms: Terms;
   interestPaid: Paise;
 };
@@ -230,7 +243,6 @@ class Loan {
     const credit = this.credit;
     this.credit = 0;
     this.credit = this.payDues(credit, on);
-    this.closeIfCovered(on);
   }
 
   graceEnds(due: Due) {
@@ -258,7 +270,10 @@ class Loan {
     }
   }
 
-  /** Late fees first, then interest, then the loan amount, oldest first. Returns what is left over. */
+  /**
+   * Finishes the oldest instalment before touching the next one, so an instalment paid in full
+   * within its grace period is never left short. Within an instalment: fee, interest, then the loan.
+   */
   payDues(amount: Paise, on: Day): Paise {
     let rest = amount;
     const pay = (owed: Paise) => {
@@ -266,16 +281,16 @@ class Loan {
       rest -= paid;
       return paid;
     };
-    for (const d of this.dues) d.paidFee += pay(unpaidFee(d));
     for (const d of this.dues) {
+      d.paidFee += pay(unpaidFee(d));
       const interest = pay(d.interest - d.paidInterest);
       const extra = pay(d.extra - d.paidExtra);
       d.paidInterest += interest;
       d.paidExtra += extra;
       this.interestPaid += interest + extra;
+      d.paidPrincipal += pay(unpaidPrincipal(d));
+      d.settledOn = unpaidOn(d) === 0 ? (d.settledOn ?? on) : null;
     }
-    for (const d of this.dues) d.paidPrincipal += pay(unpaidPrincipal(d));
-    for (const d of this.dues) d.settledOn = unpaidOn(d) === 0 ? (d.settledOn ?? on) : null;
     return rest;
   }
 
@@ -289,12 +304,31 @@ class Loan {
     return this.planned + this.accrued + month + this.prepayChargeOn(this.planned);
   }
 
-  /** Once money paid ahead covers everything that is left, the loan ends instead of earning more interest. */
-  closeIfCovered(on: Day): boolean {
+  get dueNow(): Paise {
+    return sum(this.dues, unpaidOn);
+  }
+
+  toClose(on: Day): Paise {
+    return Math.max(0, this.dueNow + (this.planDone ? 0 : this.planToClose(on)) - this.credit);
+  }
+
+  /** The most a payment can be, if this one is too large. Otherwise null. */
+  limitFor({ amount, kind, paidOn }: Pick<Payment, "amount" | "kind" | "paidOn">): Paise | null {
+    const toClose = this.toClose(paidOn);
+    if (amount <= toClose) return null;
+    // Money kept for later instalments may cover all of them, including interest that closing would save.
+    const all = kind === "instalment" ? this.dueNow + sum(this.plan(), (r) => r.total) - this.credit : 0;
+    const most = Math.max(toClose, all);
+    return amount > most ? most : null;
+  }
+
+  /** Ends the loan if an early payment, with any money already paid ahead, covers everything that is left. */
+  closeIfCovered(on: Day, seq: number): boolean {
     const cost = this.planToClose(on);
     if (this.planDone || this.credit < cost || this.dues.some((d) => unpaidOn(d) > 0)) return false;
     this.interestPaid += this.accrued + (on > this.periodStart ? this.periodInterest : 0);
     this.credit -= cost;
+    this.charge("prepay_charge", String(seq), on, on, this.prepayChargeOn(this.planned), this.planned);
     this.planned = 0;
     this.accrued = 0;
     this.left = 0;
@@ -306,10 +340,12 @@ class Loan {
     const { paidOn } = payment;
     let rest = this.payDues(payment.amount, paidOn);
     this.credit += rest;
-    if (rest === 0 || this.closeIfCovered(paidOn) || payment.kind === "instalment" || this.planDone) return;
+    if (rest === 0 || payment.kind === "instalment" || this.planDone || this.closeIfCovered(paidOn, payment.seq)) return;
     this.credit -= rest;
     const principal = Math.min(this.planned, Math.floor((rest * 100_00) / (100_00 + this.terms.prepayCharge)));
-    rest -= principal + Math.min(rest - principal, this.prepayChargeOn(principal));
+    const charge = Math.min(rest - principal, this.prepayChargeOn(principal));
+    this.charge("prepay_charge", String(payment.seq), paidOn, paidOn, charge, principal);
+    rest -= principal + charge;
     this.planned -= principal;
     this.credit += rest;
     if (this.terms.prepayEffect === "lower") this.resetEmi = true;
@@ -328,7 +364,8 @@ class Loan {
     this.settledDues.push(...this.dues.map((d) => ({ ...d, settledOn: d.settledOn ?? change.on })));
     this.dues = [];
     this.credit = spare < 0 ? -spare : 0;
-    this.begin(change.terms, amount, change.on);
+    // If the money has not been given yet, interest still starts only on the day it is.
+    this.begin(change.terms, amount, change.terms.givenOn > change.on ? change.terms.givenOn : change.on);
   }
 
   /** What is still to come if everything from now on is paid on time. */
@@ -339,11 +376,12 @@ class Loan {
     const rows: PlanRow[] = [];
     while (!loan.planDone && rows.length < 1000) {
       const dueOn = loan.nextDueOn;
+      const monthInterest = loan.periodInterest;
       loan.monthEnds();
       const due = loan.dues.pop();
       const principal = due?.principal ?? 0;
       const interest = due?.interest ?? 0;
-      rows.push({ dueOn, principal, interest, total: principal + interest, balance: loan.planned + loan.accrued });
+      rows.push({ dueOn, principal, interest, monthInterest, total: principal + interest, balance: loan.planned + loan.accrued });
     }
     return rows;
   }
@@ -352,10 +390,10 @@ class Loan {
 type Step = { on: Day; rank: number; seq: number; run: () => void };
 
 /** Replays the loan up to and including the given day. */
-export function runLoan(terms: Terms, payments: Payment[], changes: Change[], asOf: Day): Snapshot {
+export function runLoan(terms: Terms, payments: Payment[], changes: Change[], asOf: Day, beforePay?: (loan: Loan, payment: Payment) => void): Snapshot {
   const loan = new Loan(terms);
   const waiting: Step[] = [
-    ...payments.map((p) => ({ on: p.paidOn, rank: 2, seq: p.seq, run: () => loan.pay(p) })),
+    ...payments.map((p) => ({ on: p.paidOn, rank: 2, seq: p.seq, run: () => { beforePay?.(loan, p); loan.pay(p); } })),
     ...changes.map((c) => ({ on: c.on, rank: 2, seq: c.seq, run: () => loan.change(c) })),
   ].filter((step) => step.on <= asOf);
 
@@ -372,19 +410,20 @@ export function runLoan(terms: Terms, payments: Payment[], changes: Change[], as
   }
 
   const fees = sum(loan.dues, unpaidFee);
-  const dueNow = sum(loan.dues, unpaidOn);
   return {
     balance: loan.balance,
     fees,
-    dueNow,
+    dueNow: loan.dueNow,
     late: sum(loan.dues.filter((d) => d.isLate), unpaidOn),
     credit: loan.credit,
     monthInProgress: asOf > loan.periodStart ? loan.periodInterest : 0,
-    toClose: Math.max(0, dueNow + (loan.planDone ? 0 : loan.planToClose(asOf)) - loan.credit),
+    toClose: loan.toClose(asOf),
+    closingCharge: loan.prepayChargeOn(loan.planned),
     closed: loan.closed,
     dues: [...loan.settledDues, ...loan.dues],
     charges: loan.charges,
     upcoming: loan.plan(),
+    holidayLeft: loan.holidayLeft,
     terms: loan.terms,
     interestPaid: loan.interestPaid,
   };
@@ -400,16 +439,35 @@ export const previewPlan = (terms: Terms): PlanRow[] => new Loan(terms).plan();
 /** The equal monthly payment these terms lead to. */
 export const planEmi = (terms: Terms): Paise => previewPlan(terms).find((row) => row.total > 0)?.total ?? 0;
 
-/** The fewest months that keep the EMI within an amount, or null if 360 months are not enough. */
+/**
+ * How many months a chosen EMI takes, or null if 360 are not enough. The last payment is
+ * normally smaller. If only paise from rounding would be left, they join the last payment
+ * instead of needing a month of their own.
+ */
 export function monthsForEmi(terms: Terms, emi: Paise): number | null {
-  const fits = (instalments: number) => planEmi({ ...terms, emi: undefined, instalments }) <= emi;
-  let low = 1;
-  let high = 360;
-  if (!fits(high)) return null;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if (fits(middle)) high = middle;
-    else low = middle + 1;
+  const rows = previewPlan({ ...terms, emi, instalments: 360 }).slice(terms.holidayMonths);
+  let rounding = 0;
+  for (const [index, row] of rows.entries()) {
+    rounding = rounding * (1 + terms.yearlyRate / (12 * 100_00)) + 2;
+    if (row.balance <= rounding && row.total <= emi + rounding) return index + 1;
   }
-  return low;
+  return null;
 }
+
+/** Payments larger than the loan could take on the day they were made, with the most that was possible. */
+export function firstTooLarge(terms: Terms, payments: Payment[], asOf: Day): { payment: Payment; most: Paise } | null {
+  let found: { payment: Payment; most: Paise } | null = null;
+  runLoan(terms, payments, [], asOf, (loan, payment) => {
+    const most = found ? null : loan.limitFor(payment);
+    if (most !== null) found = { payment, most };
+  });
+  return found;
+}
+
+/** The most that can be recorded as one payment on a day with this position. */
+export const mostToPay = (s: Snapshot, kind: Payment["kind"]): Paise =>
+  kind === "prepayment" ? s.toClose : Math.max(s.toClose, s.dueNow + sum(s.upcoming, (r) => r.total) - s.credit);
+
+/** True when closing the loan now would cost less than keeping this money for later instalments. */
+export const couldClose = (s: Snapshot, amount: Paise): boolean =>
+  s.toClose > s.dueNow && amount >= s.toClose && s.toClose < mostToPay(s, "instalment");

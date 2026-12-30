@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { getDb } from "@/db/client";
 import { createLender, signIn, signOut, type Person, type Result } from "@/lib/accounts";
 import { acceptInvite, cancelReset, createInvite, createReset, recoverLender, useReset, type LinkResult } from "@/lib/links";
-import { acceptTerms, answerChange, answerPayment, markPayment, openLoan, proposeChange, proposeTerms, type Outcome } from "@/lib/loan/actions";
+import { acceptTerms, answerChange, answerPayment, markPayment, openLoan, proposeChange, proposeTerms, startsOn, type Outcome } from "@/lib/loan/actions";
 import { positionOn } from "@/lib/loan/book";
 import { todayInIndia } from "@/lib/loan/dates";
 import { amountCarriedOver } from "@/lib/loan/engine";
@@ -13,7 +13,7 @@ import { readPast } from "@/lib/loan/past";
 import { readMoney } from "@/lib/loan/money";
 import { clearSessionCookie, currentPerson, sessionToken, setSessionCookie, siteAddress, visitorKey } from "@/lib/request";
 
-export type FormState = { error: string } | null;
+export type FormState = { error: string; ask?: string } | null;
 export type LinkState = { url: string } | { error: string } | null;
 
 const UNREACHABLE = "Gawah could not reach its records. Please try again in a moment.";
@@ -35,7 +35,7 @@ async function enter(run: () => Promise<Result>): Promise<FormState> {
     return { error: UNREACHABLE };
   }
   if (!result.ok) return { error: result.error };
-  await setSessionCookie(result.token, result.expiresAt);
+  await setSessionCookie(result.token, result.expiresAt, result.role);
   redirect("/");
 }
 
@@ -51,7 +51,7 @@ async function change(run: (person: Person) => Promise<Outcome>, next = "/"): Pr
     return { error: UNREACHABLE };
   }
   if (!person) redirect("/sign-in");
-  if (!outcome.ok) return { error: outcome.error };
+  if (!outcome.ok) return { error: outcome.error, ask: outcome.ask };
   redirect(next);
 }
 
@@ -74,7 +74,7 @@ export async function setupAction(_: FormState, form: FormData): Promise<FormSta
 
 export async function signInAction(_: FormState, form: FormData): Promise<FormState> {
   const role = text(form, "role") === "borrower" ? "borrower" : "lender";
-  return enter(async () => signIn(await getDb(), { role, password: text(form, "password") }, await visitorKey()));
+  return enter(async () => signIn(await getDb(), { role, password: text(form, "password") }, await visitorKey(role)));
 }
 
 export async function joinAction(token: string, _: FormState, form: FormData): Promise<FormState> {
@@ -93,8 +93,13 @@ export async function recoverAction(_: FormState, form: FormData): Promise<FormS
 
 export async function signOutAction(): Promise<void> {
   const token = await sessionToken();
-  if (token) await signOut(await getDb(), token);
+  // Forget it on this device first, so signing out works even while the database cannot be reached.
   await clearSessionCookie();
+  try {
+    if (token) await signOut(await getDb(), token);
+  } catch (error) {
+    console.error(error);
+  }
   redirect("/sign-in");
 }
 
@@ -117,7 +122,9 @@ export async function proposeTermsAction(_: FormState, form: FormData): Promise<
   const read = readTermsForm(form);
   if (!read.ok) return { error: read.error };
   const seen = text(form, "seen") === "" ? null : entryNumber(form, "seen");
-  return change(async (person) => proposeTerms(await getDb(), person, read.terms, seen, undefined, readPast(text(form, "paid"))));
+  // An older loan must say what was paid, even if that is nothing. Silence would wipe the list.
+  const paid = read.terms.givenOn < todayInIndia() ? readPast(text(form, "paid")) : [];
+  return change(async (person) => proposeTerms(await getDb(), person, read.terms, seen, undefined, paid));
 }
 
 export async function acceptTermsAction(_: FormState, form: FormData): Promise<FormState> {
@@ -128,7 +135,7 @@ export async function markPaymentAction(_: FormState, form: FormData): Promise<F
   const amount = readMoney(text(form, "amount"));
   if (amount === null) return { error: "Enter the amount, for example 5000." };
   const kind = text(form, "kind") === "prepayment" ? "prepayment" : "instalment";
-  return change(async (person) => markPayment(await getDb(), person, { amount, kind, paidOn: text(form, "paidOn"), note: text(form, "note") }));
+  return change(async (person) => markPayment(await getDb(), person, { amount, kind, paidOn: text(form, "paidOn"), note: text(form, "note") }, undefined, text(form, "sure") === "on"));
 }
 
 const ANSWERS = ["confirm", "reject", "withdraw", "ask_cancel", "agree_cancel", "refuse_cancel"] as const;
@@ -145,7 +152,7 @@ export async function proposeChangeAction(_: FormState, form: FormData): Promise
     const today = todayInIndia();
     const position = positionOn((await openLoan(db, today)).book, today);
     if (!position) return { ok: false, error: "The loan has not started yet." };
-    const read = readTermsForm(form, { amount: amountCarriedOver(position), givenOn: today });
+    const read = readTermsForm(form, { amount: amountCarriedOver(position), givenOn: startsOn(today, position.terms) });
     if (!read.ok) return read;
     return proposeChange(db, person, read.terms, read.forgive, today);
   });

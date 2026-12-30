@@ -1,7 +1,8 @@
 import { answerPaymentAction, markPaymentAction } from "@/app/actions";
 import type { BookPayment } from "@/lib/loan/book";
+import { looksLikeSame } from "@/lib/loan/actions";
 import { showDay } from "@/lib/loan/dates";
-import { showMoney } from "@/lib/loan/money";
+import { showMoney, showPercent } from "@/lib/loan/money";
 import { ActionForm } from "./action-form";
 
 type Answer = "confirm" | "reject" | "withdraw" | "ask_cancel" | "agree_cancel" | "refuse_cancel";
@@ -24,13 +25,15 @@ function AnswerForm(props: { payment: number; answer: Answer; button: string; lo
 const title = (p: BookPayment) => `${showMoney(p.amount)} paid on ${showDay(p.paidOn)}`;
 
 /** Payments that need an answer, with the buttons this person is allowed to use. */
-export function OpenPayments({ payments, me, other }: { payments: BookPayment[]; me: string; other: string }) {
+export function OpenPayments({ payments, all, me, other, prepayCharge }: { payments: BookPayment[]; all: BookPayment[]; me: string; other: string; prepayCharge: number }) {
   return payments.map((p) => {
+    const same = p.status === "waiting" && all.find((q) => q.seq !== p.seq && (q.status === "waiting" || q.status === "confirmed") && looksLikeSame(p, q));
     const mine = p.byId === me;
     return (
       <article key={p.seq} className="mt-4 rounded-lg border border-line bg-white px-4 py-4">
         <h3 className="font-semibold">{title(p)}</h3>
-        {p.kind === "prepayment" && <p className="text-sm text-muted">Early payment: anything beyond what is due lowers the loan.</p>}
+        {p.kind === "prepayment" && <p className="text-sm text-muted">Anything beyond what is due lowers the loan{prepayCharge > 0 ? `, less the agreed ${showPercent(prepayCharge)} charge for paying early` : ""}.</p>}
+        {same && <p className="mt-2 font-medium text-alert">Check this is not the same money twice: {title(same)} is already recorded, marked by {same.byName}.</p>}
         {p.note && <p className="mt-1 break-words">“{p.note}”</p>}
         {p.cancelAskedBy ? (
           <>
@@ -58,13 +61,13 @@ export function OpenPayments({ payments, me, other }: { payments: BookPayment[];
   });
 }
 
-export function MarkPayment({ today, suggested, toClose, lender }: { today: string; suggested: number; toClose: number; lender: boolean }) {
+export function MarkPayment({ today, suggested, toClose, closingCharge, prepayCharge, lender }: { today: string; suggested: number; toClose: number; closingCharge: number; prepayCharge: number; lender: boolean }) {
   return (
     <ActionForm action={markPaymentAction} button="Mark payment">
       <label className="block font-medium">
         Amount (₹)
         <input className="field" name="amount" inputMode="decimal" defaultValue={suggested ? String(suggested / 100) : ""} required />
-        <span className="mt-1 block text-sm font-normal text-muted">Closing the whole loan today takes {showMoney(toClose)}. Paying that much always closes it.</span>
+        <span className="mt-1 block text-sm font-normal text-muted">Closing the whole loan today takes {showMoney(toClose)}{closingCharge > 0 ? `, including the agreed ${showMoney(closingCharge)} charge for paying early` : ""}.</span>
       </label>
       <label className="block font-medium">
         Date it was paid
@@ -74,8 +77,9 @@ export function MarkPayment({ today, suggested, toClose, lender }: { today: stri
         If it is more than what is due
         <select className="field" name="kind" defaultValue="instalment">
           <option value="instalment">Keep the rest for the next instalment</option>
-          <option value="prepayment">Use the rest to lower the loan now</option>
+          <option value="prepayment">Use the rest to lower or close the loan</option>
         </select>
+        {prepayCharge > 0 && <span className="mt-1 block text-sm font-normal text-muted">Lowering the loan early costs the agreed {showPercent(prepayCharge)} of that part. Keeping money for later instalments costs nothing.</span>}
       </label>
       <label className="block font-medium">
         Note (optional)
