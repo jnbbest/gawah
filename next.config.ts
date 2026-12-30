@@ -2,9 +2,10 @@ import type { NextConfig } from "next";
 
 const config: NextConfig = {
   poweredByHeader: false,
-  serverExternalPackages: ["@electric-sql/pglite", "@node-rs/argon2", "pg"],
+  serverExternalPackages: ["@react-pdf/renderer", "@electric-sql/pglite", "@node-rs/argon2", "pg"],
   // PGlite is only used on a developer's computer, never on the live site.
   outputFileTracingExcludes: { "/*": ["./node_modules/@electric-sql/**", "./.data/**"] },
+  outputFileTracingIncludes: { "/download/[format]": ["./assets/fonts/*.ttf"] },
   async headers() {
     return [
       {

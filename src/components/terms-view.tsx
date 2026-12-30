@@ -1,0 +1,106 @@
+import { showDay } from "@/lib/loan/dates";
+import { monthInterest, type PlanRow } from "@/lib/loan/engine";
+import { showMoney, showPercent } from "@/lib/loan/money";
+import { STYLE_NAMES, type Terms } from "@/lib/loan/terms";
+
+const months = (n: number) => `${n} ${n === 1 ? "month" : "months"}`;
+
+export function termRows(terms: Terms): [string, string][] {
+  const interestBearing = terms.yearlyRate > 0;
+  return [
+    ["Loan amount", showMoney(terms.amount)],
+    ["Money given on", showDay(terms.givenOn)],
+    ["Interest", interestBearing ? `${showPercent(terms.yearlyRate)} a year, counted monthly on what is still owed` : "None"],
+    ["Repayment", STYLE_NAMES[terms.style]],
+    ["Length", `${months(terms.instalments)}${terms.holidayMonths ? ` after ${months(terms.holidayMonths)} of holiday` : ""}`],
+    ["First monthly date", showDay(terms.firstDueOn)],
+    ...(terms.holidayMonths && interestBearing
+      ? [["Holiday interest", terms.holidayInterest ? "Joins the loan each month" : "None"] as [string, string]]
+      : []),
+    ["Paying early", `Allowed any time${terms.prepayCharge ? `, with a ${showPercent(terms.prepayCharge)} charge` : ", no charge"}`],
+    ...(terms.style === "emi"
+      ? [["After paying part early", terms.prepayEffect === "shorten" ? "Same instalment, loan ends sooner" : "Same end date, smaller instalments"] as [string, string]]
+      : []),
+    ["Grace period", terms.graceDays ? `${terms.graceDays} days after the due date` : "None"],
+    ...(interestBearing
+      ? [["If still unpaid after that", terms.compound ? "Unpaid interest joins the loan and earns interest (compounding)" : "Unpaid interest does not earn interest"] as [string, string]]
+      : []),
+    ["Late fee", terms.lateFee ? `${showMoney(terms.lateFee)} for each missed instalment` : "None"],
+    ...(terms.notes ? [["Notes", terms.notes] as [string, string]] : []),
+  ];
+}
+
+export function TermsList({ terms }: { terms: Terms }) {
+  return (
+    <dl className="mt-4 divide-y divide-line border-y border-line">
+      {termRows(terms).map(([name, value]) => (
+        <div key={name} className="grid grid-cols-[9rem_1fr] gap-3 py-2.5">
+          <dt className="text-muted">{name}</dt>
+          <dd className="min-w-0 break-words whitespace-pre-line">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function PlanSummary({ rows, terms }: { rows: PlanRow[]; terms: Terms }) {
+  const paid = rows.filter((r) => r.total > 0);
+  const first = paid[0];
+  const last = paid.at(-1);
+  if (!first || !last) return null;
+  const all = paid.reduce((sum, r) => sum + r.total, 0);
+  return (
+    <p className="mt-4 rounded-lg bg-leaf-soft px-4 py-3">
+      {paid.length === 1 ? (
+        <>One payment of <strong>{showMoney(first.total)}</strong> on {showDay(first.dueOn)}.</>
+      ) : (
+        <><strong>{showMoney(first.total)}</strong> a month from {showDay(first.dueOn)}{last.total > first.total * 2 ? `, then ${showMoney(last.total)} on ` : " until "}{showDay(last.dueOn)}.</>
+      )}{" "}
+      In total {showMoney(all)}, of which {showMoney(Math.max(0, all - terms.amount))} is interest.
+    </p>
+  );
+}
+
+export function PlanTable({ rows }: { rows: PlanRow[] }) {
+  return (
+    <div className="mt-3 overflow-x-auto">
+      <table className="w-full text-right text-sm tabular-nums">
+        <thead>
+          <tr className="border-b border-line text-muted">
+            <th scope="col" className="py-2 pr-2 text-left font-medium">Date</th>
+            <th scope="col" className="px-2 font-medium">To pay</th>
+            <th scope="col" className="px-2 font-medium">Interest</th>
+            <th scope="col" className="pl-2 font-medium">Loan left</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.dueOn} className="border-b border-line">
+              <th scope="row" className="py-2 pr-2 text-left font-normal whitespace-nowrap">{showDay(r.dueOn)}</th>
+              <td className="px-2">{r.total ? showMoney(r.total) : "–"}</td>
+              <td className="px-2">{showMoney(r.interest)}</td>
+              <td className="pl-2">{showMoney(r.balance)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The missed-payment rule in plain words, with sums from this loan. */
+export function MissedExample({ terms, rows }: { terms: Terms; rows: PlanRow[] }) {
+  const first = rows.find((r) => r.total > 0);
+  if (!first || terms.yearlyRate === 0) return null;
+  const base = first.principal + (terms.compound ? first.interest : 0);
+  const cost = monthInterest(base, terms.yearlyRate);
+  return (
+    <p className="mt-3 text-muted">
+      <strong className="font-medium text-ink">If a payment is missed:</strong> say nothing is paid of the {showMoney(first.total)} due on {showDay(first.dueOn)}.{" "}
+      {terms.graceDays > 0 ? `Within ${terms.graceDays} days, nothing is added. After that, ` : "From the next day, "}
+      {cost > 0 ? `interest on the unpaid part adds ${showMoney(cost)} for the first month, and more each month until it is paid` : "no interest is added"}
+      {terms.compound ? ", because unpaid interest also earns interest" : ""}
+      {terms.lateFee ? `. A ${showMoney(terms.lateFee)} late fee is added too` : ""}.
+    </p>
+  );
+}

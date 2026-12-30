@@ -4,7 +4,12 @@ import type { Db } from "@/db/client";
 import { history } from "@/db/schema";
 
 export type HistoryEntry = typeof history.$inferSelect;
-export type Actor = { id: string; name: string };
+export type Actor = { id: string | null; name: string };
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+export type Details = { [key: string]: Json };
+
+/** Used when the agreed rules, not a person, change the balance. */
+export const RULES: Actor = { id: null, name: "Agreed rules" };
 
 const FIRST = "0".repeat(64);
 const HISTORY_LOCK = 471_001;
@@ -26,6 +31,11 @@ function hashEntry(entry: Omit<HistoryEntry, "hash">): string {
     .digest("hex");
 }
 
+/** Held until the transaction ends, so two people can never act on the same old state. */
+export async function lockHistory(tx: Db): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(${HISTORY_LOCK})`);
+}
+
 /**
  * Adds one entry, linked to the entry before it. Call it inside the same
  * transaction as the change it describes, so neither is saved without the other.
@@ -34,9 +44,9 @@ export async function record(
   tx: Db,
   actor: Actor,
   action: string,
-  details: Record<string, string | number | boolean | null> = {},
+  details: Details = {},
 ): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock(${HISTORY_LOCK})`);
+  await lockHistory(tx);
   const [last] = await tx.select().from(history).orderBy(desc(history.seq)).limit(1);
   const entry = {
     seq: (last?.seq ?? 0) + 1,

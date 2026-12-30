@@ -15,6 +15,13 @@
       "when": 1798465638260,
       "tag": "0001_history_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798627664743,
+      "tag": "0002_links",
+      "breakpoints": true
     }
   ]
 }

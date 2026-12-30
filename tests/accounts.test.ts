@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from "vitest";
 import type { Db } from "@/db/client";
 import { attempts, people, sessions } from "@/db/schema";
 import { createLender, findPerson, needsSetup, signIn, signOut, type Result } from "@/lib/accounts";
-import { allowAttempt } from "@/lib/attempts";
+import { allowAttempt, KNOWN_DEVICE } from "@/lib/attempts";
 import { readHistory } from "@/lib/history";
 import { CODE, freshDb, LENDER } from "./helpers";
 
@@ -83,8 +83,11 @@ test("the block ends after 15 minutes, even if tries continued", async () => {
 });
 
 test("many visitors together also reach a limit", async () => {
-  await db.insert(attempts).values(Array.from({ length: 50 }, (_, i) => ({ action: "a", visitor: `v${i}`, at: new Date() })));
-  expect(await allowAttempt(db, "a", "someone new")).toBe(false);
+  const action = "sign-in:lender";
+  await db.insert(attempts).values(Array.from({ length: 50 }, (_, i) => ({ action, visitor: `v${i}`, at: new Date() })));
+  expect(await allowAttempt(db, action, "someone new")).toBe(false);
+  // A device that has signed in before is not locked out by strangers.
+  expect(await allowAttempt(db, action, `${KNOWN_DEVICE}abc`)).toBe(true);
 });
 
 test("signing out ends the session", async () => {

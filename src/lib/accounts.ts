@@ -14,10 +14,10 @@ export type Role = "lender" | "borrower";
 export type Person = { id: string; name: string; role: Role };
 export type Result = { ok: true; token: string; expiresAt: Date } | { ok: false; error: string };
 
-const TOO_MANY = "Too many tries. Please wait 15 minutes, then try again.";
-const sha256 = (text: string) => createHash("sha256").update(text).digest();
+export const TOO_MANY = "Too many tries. Please wait 15 minutes, then try again.";
+export const sha256 = (text: string) => createHash("sha256").update(text).digest();
 
-const newAccount = z.object({
+export const newAccount = z.object({
   name: z.string().trim().min(1, "Enter your name.").max(80, "Use a shorter name."),
   password: z.string().min(10, "Use at least 10 characters for the password.").max(200, "Use a shorter password."),
 });
@@ -27,7 +27,7 @@ export async function needsSetup(db: Db): Promise<boolean> {
   return !lender;
 }
 
-async function startSession(db: Db, personId: string): Promise<{ token: string; expiresAt: Date }> {
+export async function startSession(db: Db, personId: string): Promise<{ token: string; expiresAt: Date }> {
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60_000);
   await db.insert(sessions).values({ tokenHash: sha256(token).toString("hex"), personId, expiresAt });
@@ -82,6 +82,11 @@ export async function signIn(db: Db, input: { role: Role; password: string }, vi
     await record(tx, person, "account.signed_in");
     return { ok: true, ...(await startSession(tx, person.id)) };
   });
+}
+
+export async function bothPeople(db: Db): Promise<{ lender?: Person; borrower?: Person }> {
+  const rows = await db.select({ id: people.id, name: people.name, role: people.role }).from(people);
+  return { lender: rows.find((p) => p.role === "lender"), borrower: rows.find((p) => p.role === "borrower") };
 }
 
 export async function findPerson(db: Db, token: string): Promise<Person | null> {

@@ -1,0 +1,41 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { TermsForm } from "@/components/terms-form";
+import { getDb } from "@/db/client";
+import { openLoan } from "@/lib/loan/actions";
+import { positionOn } from "@/lib/loan/book";
+import { addMonths, todayInIndia } from "@/lib/loan/dates";
+import { amountCarriedOver } from "@/lib/loan/engine";
+import { showMoney } from "@/lib/loan/money";
+import { requirePerson } from "@/lib/request";
+import { proposeChangeAction } from "../actions";
+
+export const metadata: Metadata = { title: "Change the terms" };
+
+export default async function ChangePage() {
+  await requirePerson();
+  const today = todayInIndia();
+  const { book } = await openLoan(await getDb(), today);
+  const position = positionOn(book, today);
+  if (!position || position.closed || book.changeProposal) redirect("/");
+
+  const amount = amountCarriedOver(position);
+  const left = Math.max(1, position.upcoming.filter((r) => r.total > 0).length);
+  return (
+    <>
+      <Link className="text-link" href="/">Back</Link>
+      <h1 className="mt-4">Change the terms</h1>
+      <p className="mt-2 text-muted">
+        Use this to extend, pause, lower or forgive the loan. Everything unpaid moves to the new terms once the other person accepts. {position.monthInProgress > 0 ? `${showMoney(position.monthInProgress)} of interest for the unfinished month is left out, so choose the first date with that in mind.` : ""}
+      </p>
+      <TermsForm
+        action={proposeChangeAction}
+        button="Suggest these terms"
+        start={{ ...position.terms, amount, givenOn: today, firstDueOn: position.upcoming[0]?.dueOn ?? addMonths(today, 1), instalments: left, holidayMonths: 0 }}
+        seen={null}
+        fixed={{ amount, givenOn: today }}
+      />
+    </>
+  );
+}

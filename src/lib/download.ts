@@ -1,0 +1,36 @@
+import { eq } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { people } from "@/db/schema";
+import type { Person } from "./accounts";
+import { describe } from "./describe";
+import type { HistoryEntry } from "./history";
+import { positionOn, type Book } from "./loan/book";
+import type { Day } from "./loan/dates";
+
+/** True when a payment was confirmed after this person last saved a copy. */
+export async function needsDownload(db: Db, person: Person, entries: HistoryEntry[]): Promise<boolean> {
+  const [row] = await db.select({ last: people.lastDownload }).from(people).where(eq(people.id, person.id));
+  return entries.some((e) => e.action === "payment.confirmed" && e.seq > (row?.last ?? 0));
+}
+
+export async function noteDownload(db: Db, person: Person, entries: HistoryEntry[]): Promise<void> {
+  await db.update(people).set({ lastDownload: entries.at(-1)?.seq ?? 0 }).where(eq(people.id, person.id));
+}
+
+/** Everything needed to check the record later without this site. Amounts are in paise. */
+export function dataFile(people: Person[], entries: HistoryEntry[], book: Book, today: Day) {
+  const position = positionOn(book, today);
+  return {
+    app: "Gawah",
+    format: 1,
+    downloadedAt: new Date().toISOString(),
+    amountsIn: "paise",
+    people: people.map(({ id, name, role }) => ({ id, name, role })),
+    position: position && {
+      on: today, closed: position.closed, balance: position.balance, lateFees: position.fees, dueNow: position.dueNow,
+      paidAhead: position.credit, terms: position.terms, upcoming: position.upcoming,
+    },
+    payments: book.payments,
+    history: entries.map((entry) => ({ ...entry, text: `${entry.actorName} ${describe(entry)}` })),
+  };
+}

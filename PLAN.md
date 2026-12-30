@@ -1,6 +1,6 @@
 # Gawah, Phase 1: a loan record that two people host themselves
 
-Status: agreed on 2026-12-28. Stage 1.1 is being built. Features by stage are in ROADMAP.md.
+Status: agreed on 2026-12-28 and built. Details settled while building are at the end. Features by stage are in ROADMAP.md.
 
 **In one line:** one copy of the app holds one loan between one lender and one borrower, and neither side can record a payment as settled alone. It never holds or moves money.
 
@@ -73,3 +73,19 @@ Status: agreed on 2026-12-28. Stage 1.1 is being built. Features by stage are in
 **Checks:** tests cover schedules, balance, prepayment, compounding on days 30 and 31, both worked examples above, late confirmations, catching up, month ends, rounding, used or expired links, self-confirmation and access without signing in. Then two phones run a whole loan from invite to final payment.
 
 **Not in Phase 1:** several loans, more users, moving money, automatic messages, floating interest rates.
+
+## Details settled while building
+- **First monthly date:** 1 to 45 days after the money is given, and that first period counts as one month. Use holiday months to start later.
+- **When extra interest appears:** if a monthly date falls inside the grace period, that month's extra interest is added on the day the grace period ends.
+- **Compounding switched off:** unpaid interest earns nothing, but the unpaid loan part still earns normal interest.
+- **One payment at the end:** interest is counted each month on the loan amount and does not compound before the due date, because nothing was missed.
+- **Paying more than is due:** the payer chooses to keep the rest for the next instalment or to lower the loan now.
+- **Paying everything:** once a payment covers the whole closing amount, the loan closes, whichever option was chosen.
+- **Automatic entries:** charges worked out together are written as one entry, so the history stays readable.
+- **Loan date:** within the last 10 years or the next year.
+- **Unwanted reset link:** the person it is for sees a warning and can cancel it.
+- **Closing early:** the month in progress is charged in full, unless it started that day.
+- **Late fee:** only for an instalment with planned money unpaid, never for leftover extra interest alone.
+- **Changing terms:** everything unpaid, including late fees, moves to the new terms from the day they are accepted. Interest for the unfinished month is not added.
+- **Confirmed by mistake:** either person can ask to cancel a confirmed payment, and the other must agree.
+- **Lender locked out:** the setup code can set a new lender password. It is recorded in the history.

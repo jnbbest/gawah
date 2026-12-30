@@ -1,4 +1,5 @@
 import { index, integer, jsonb, pgEnum, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import type { Details } from "@/lib/history";
 
 export const role = pgEnum("role", ["lender", "borrower"]);
 
@@ -9,6 +10,19 @@ export const people = pgTable("people", {
   name: text("name").notNull(),
   passwordHash: text("password_hash").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /** The newest history entry in this person's last download. */
+  lastDownload: integer("last_download").notNull().default(0),
+});
+
+/** One-time links. Only a hash is stored, so the database cannot reveal a working link. */
+export const links = pgTable("links", {
+  tokenHash: text("token_hash").primaryKey(),
+  kind: text("kind").$type<"invite" | "reset">().notNull(),
+  /** The person the link is for. */
+  role: role("role").notNull(),
+  createdBy: uuid("created_by").notNull().references(() => people.id),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
 });
 
 /** Only a hash of the cookie is stored, so a leaked database cannot sign anyone in. */
@@ -38,7 +52,7 @@ export const history = pgTable("history", {
   actorId: uuid("actor_id").references(() => people.id),
   actorName: text("actor_name").notNull(),
   action: text("action").notNull(),
-  details: jsonb("details").$type<Record<string, unknown>>().notNull(),
+  details: jsonb("details").$type<Details>().notNull(),
   previousHash: text("previous_hash").notNull(),
   hash: text("hash").notNull().unique(),
 });

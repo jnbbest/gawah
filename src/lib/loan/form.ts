@@ -1,0 +1,43 @@
+import { readMoney, readPercent, type Paise } from "./money";
+import type { Terms } from "./terms";
+
+type Read = { ok: true; terms: Terms; forgive: Paise } | { ok: false; error: string };
+
+/** Turns the terms form into terms. Used for the live preview and again on the server. */
+export function readTermsForm(form: FormData, fixed?: { amount: Paise; givenOn: string }): Read {
+  const text = (key: string) => String(form.get(key) ?? "").trim();
+  const whole = (key: string) => (/^\d{1,4}$/.test(text(key)) ? Number(text(key)) : null);
+  const problem = (error: string): Read => ({ ok: false, error });
+
+  const amount = fixed ? fixed.amount : readMoney(text("amount"));
+  const givenOn = fixed ? fixed.givenOn : text("givenOn");
+  const yearlyRate = readPercent(text("yearlyRate"));
+  const instalments = whole("instalments");
+  const holidayMonths = whole("holidayMonths");
+  const graceDays = whole("graceDays");
+  const lateFee = readMoney(text("lateFee"));
+  const prepayCharge = readPercent(text("prepayCharge"));
+  const forgive = fixed ? readMoney(text("forgive")) : 0;
+
+  if (amount === null) return problem("Enter the loan amount, for example 1,00,000.");
+  if (!givenOn) return problem("Enter the date the money is given.");
+  if (!text("firstDueOn")) return problem("Enter the first monthly date.");
+  if (instalments === null) return problem("Enter the number of monthly instalments, for example 12.");
+  if (yearlyRate === null) return problem("Enter the yearly interest rate, for example 12. Use 0 for no interest.");
+  if (holidayMonths === null) return problem("Enter the number of holiday months. Use 0 for none.");
+  if (graceDays === null) return problem("Enter the grace days, for example 30.");
+  if (lateFee === null) return problem("Enter the late fee. Use 0 for none.");
+  if (prepayCharge === null) return problem("Enter the prepayment charge. Use 0 for none.");
+  if (forgive === null) return problem("Enter the amount to forgive. Use 0 for none.");
+
+  return {
+    ok: true,
+    forgive,
+    terms: {
+      amount: amount - forgive, givenOn, firstDueOn: text("firstDueOn"), instalments, yearlyRate,
+      style: text("style") as Terms["style"], holidayMonths, holidayInterest: text("holidayInterest") !== "no",
+      prepayEffect: text("prepayEffect") as Terms["prepayEffect"], prepayCharge,
+      graceDays, compound: text("compound") !== "no", lateFee, notes: text("notes"),
+    },
+  };
+}

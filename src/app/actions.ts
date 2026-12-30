@@ -2,38 +2,91 @@
 
 import { redirect } from "next/navigation";
 import { getDb } from "@/db/client";
-import { createLender, signIn, signOut, type Result } from "@/lib/accounts";
-import { clearSessionCookie, sessionToken, setSessionCookie, visitorKey } from "@/lib/request";
+import { createLender, signIn, signOut, type Person, type Result } from "@/lib/accounts";
+import { acceptInvite, cancelReset, createInvite, createReset, recoverLender, useReset, type LinkResult } from "@/lib/links";
+import { acceptTerms, answerChange, answerPayment, markPayment, openLoan, proposeChange, proposeTerms, type Outcome } from "@/lib/loan/actions";
+import { positionOn } from "@/lib/loan/book";
+import { todayInIndia } from "@/lib/loan/dates";
+import { amountCarriedOver } from "@/lib/loan/engine";
+import { readTermsForm } from "@/lib/loan/form";
+import { readMoney } from "@/lib/loan/money";
+import { clearSessionCookie, currentPerson, sessionToken, setSessionCookie, siteAddress, visitorKey } from "@/lib/request";
 
 export type FormState = { error: string } | null;
+export type LinkState = { url: string } | { error: string } | null;
+
+const UNREACHABLE = "Gawah could not reach its records. Please try again in a moment.";
 
 const text = (form: FormData, key: string) => {
   const value = form.get(key);
   return typeof value === "string" ? value : "";
 };
+const entryNumber = (form: FormData, key: string) => (/^\d{1,9}$/.test(text(form, key)) ? Number(text(form, key)) : -1);
 
-async function finish(run: () => Promise<Result>): Promise<FormState> {
+/** For actions that end with the person signed in. */
+async function enter(run: () => Promise<Result>): Promise<FormState> {
   let result: Result;
   try {
     result = await run();
   } catch (error) {
     console.error(error);
-    return { error: "Gawah could not reach its records. Please try again in a moment." };
+    return { error: UNREACHABLE };
   }
   if (!result.ok) return { error: result.error };
   await setSessionCookie(result.token, result.expiresAt);
   redirect("/");
 }
 
+/** For actions that need someone signed in. The database checks what each person may do. */
+async function change(run: (person: Person) => Promise<Outcome>, next = "/"): Promise<FormState> {
+  let outcome: Outcome;
+  let person: Person | null;
+  try {
+    person = await currentPerson();
+    outcome = person ? await run(person) : { ok: true };
+  } catch (error) {
+    console.error(error);
+    return { error: UNREACHABLE };
+  }
+  if (!person) redirect("/sign-in");
+  if (!outcome.ok) return { error: outcome.error };
+  redirect(next);
+}
+
+async function makeLink(path: string, run: (person: Person) => Promise<LinkResult>): Promise<LinkState> {
+  try {
+    const person = await currentPerson();
+    if (!person) return { error: "Please sign in again." };
+    const result = await run(person);
+    return result.ok ? { url: `${await siteAddress()}/${path}/${result.token}` } : { error: result.error };
+  } catch (error) {
+    console.error(error);
+    return { error: UNREACHABLE };
+  }
+}
+
 export async function setupAction(_: FormState, form: FormData): Promise<FormState> {
   const input = { setupCode: text(form, "setupCode"), name: text(form, "name"), password: text(form, "password") };
-  return finish(async () => createLender(await getDb(), input, process.env.SETUP_CODE, await visitorKey()));
+  return enter(async () => createLender(await getDb(), input, process.env.SETUP_CODE, await visitorKey()));
 }
 
 export async function signInAction(_: FormState, form: FormData): Promise<FormState> {
-  // Only the lender has an account until invites arrive in Stage 1.2.
-  const input = { role: "lender" as const, password: text(form, "password") };
-  return finish(async () => signIn(await getDb(), input, await visitorKey()));
+  const role = text(form, "role") === "borrower" ? "borrower" : "lender";
+  return enter(async () => signIn(await getDb(), { role, password: text(form, "password") }, await visitorKey()));
+}
+
+export async function joinAction(token: string, _: FormState, form: FormData): Promise<FormState> {
+  const input = { name: text(form, "name"), password: text(form, "password") };
+  return enter(async () => acceptInvite(await getDb(), token, input));
+}
+
+export async function resetAction(token: string, _: FormState, form: FormData): Promise<FormState> {
+  return enter(async () => useReset(await getDb(), token, text(form, "password")));
+}
+
+export async function recoverAction(_: FormState, form: FormData): Promise<FormState> {
+  const input = { setupCode: text(form, "setupCode"), password: text(form, "password") };
+  return enter(async () => recoverLender(await getDb(), input, process.env.SETUP_CODE, await visitorKey()));
 }
 
 export async function signOutAction(): Promise<void> {
@@ -41,4 +94,63 @@ export async function signOutAction(): Promise<void> {
   if (token) await signOut(await getDb(), token);
   await clearSessionCookie();
   redirect("/sign-in");
+}
+
+export async function inviteLinkAction(): Promise<LinkState> {
+  return makeLink("invite", async (person) => createInvite(await getDb(), person));
+}
+
+export async function resetLinkAction(): Promise<LinkState> {
+  return makeLink("reset", async (person) => createReset(await getDb(), person));
+}
+
+export async function cancelResetAction(): Promise<FormState> {
+  return change(async (person) => {
+    await cancelReset(await getDb(), person);
+    return { ok: true };
+  });
+}
+
+export async function proposeTermsAction(_: FormState, form: FormData): Promise<FormState> {
+  const read = readTermsForm(form);
+  if (!read.ok) return { error: read.error };
+  const seen = text(form, "seen") === "" ? null : entryNumber(form, "seen");
+  return change(async (person) => proposeTerms(await getDb(), person, read.terms, seen));
+}
+
+export async function acceptTermsAction(_: FormState, form: FormData): Promise<FormState> {
+  return change(async (person) => acceptTerms(await getDb(), person, entryNumber(form, "proposal")));
+}
+
+export async function markPaymentAction(_: FormState, form: FormData): Promise<FormState> {
+  const amount = readMoney(text(form, "amount"));
+  if (amount === null) return { error: "Enter the amount, for example 5000." };
+  const kind = text(form, "kind") === "prepayment" ? "prepayment" : "instalment";
+  return change(async (person) => markPayment(await getDb(), person, { amount, kind, paidOn: text(form, "paidOn"), note: text(form, "note") }));
+}
+
+const ANSWERS = ["confirm", "reject", "withdraw", "ask_cancel", "agree_cancel", "refuse_cancel"] as const;
+
+export async function answerPaymentAction(_: FormState, form: FormData): Promise<FormState> {
+  const answer = ANSWERS.find((a) => a === text(form, "answer"));
+  if (!answer) return { error: "Please choose an answer." };
+  return change(async (person) => answerPayment(await getDb(), person, entryNumber(form, "payment"), answer, text(form, "reason")));
+}
+
+export async function proposeChangeAction(_: FormState, form: FormData): Promise<FormState> {
+  return change(async (person) => {
+    const db = await getDb();
+    const today = todayInIndia();
+    const position = positionOn((await openLoan(db, today)).book, today);
+    if (!position) return { ok: false, error: "The loan has not started yet." };
+    const read = readTermsForm(form, { amount: amountCarriedOver(position), givenOn: today });
+    if (!read.ok) return read;
+    return proposeChange(db, person, read.terms, read.forgive, today);
+  });
+}
+
+export async function answerChangeAction(_: FormState, form: FormData): Promise<FormState> {
+  const answer = (["accept", "decline", "withdraw"] as const).find((a) => a === text(form, "answer"));
+  if (!answer) return { error: "Please choose an answer." };
+  return change(async (person) => answerChange(await getDb(), person, entryNumber(form, "proposal"), answer));
 }

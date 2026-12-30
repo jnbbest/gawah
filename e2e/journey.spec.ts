@@ -1,0 +1,226 @@
+import { readFile } from "node:fs/promises";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { addDays, addMonths, showDay, todayInIndia } from "../src/lib/loan/dates";
+
+const LENDER_PASSWORD = "correct horse battery";
+const today = todayInIndia();
+
+async function clean(page: Page, name: string) {
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations.map((v) => `${name}: ${v.id} ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} fits the phone`).toBe(true);
+  await page.screenshot({ path: `.e2e/${name}.png`, fullPage: true });
+}
+const heading = (page: Page, text: string | RegExp) => expect(page.getByRole("heading", { level: 1, name: text })).toBeVisible();
+const press = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
+const linkValue = (page: Page) => page.getByLabel("Private link").inputValue();
+async function signIn(page: Page, role: "Lender" | "Borrower", password: string) {
+  await page.goto("/sign-in");
+  await page.getByLabel(role).check();
+  await page.getByLabel("Password").fill(password);
+  await press(page, "Sign in");
+}
+
+test("two people run a whole loan, from setup to the last rupee", async ({ browser }) => {
+  const asha = await (await browser.newContext()).newPage();
+  const ravi = await (await browser.newContext()).newPage();
+  const problems: string[] = [];
+  for (const page of [asha, ravi]) {
+    page.on("pageerror", (e) => problems.push(String(e)));
+    page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  }
+
+  await test.step("the lender sets up the copy", async () => {
+    await asha.goto("/");
+    await asha.waitForURL("**/setup");
+    await clean(asha, "01-setup");
+    await asha.getByLabel("Setup code").fill("wrong");
+    await asha.getByLabel("Your name").fill("Asha");
+    await asha.getByLabel("New password").fill(LENDER_PASSWORD);
+    await press(asha, "Create lender account");
+    await expect(asha.getByText("That setup code is not right.")).toBeVisible();
+    await expect(asha.getByLabel("Your name")).toHaveValue("Asha");
+    await asha.getByLabel("Setup code").fill("e2e-setup-code-0123456789");
+    await press(asha, "Create lender account");
+    await heading(asha, "Hello, Asha");
+  });
+
+  await test.step("the lender writes the terms of a loan given 70 days ago", async () => {
+    await asha.getByRole("link", { name: "Write the loan terms" }).click();
+    await asha.getByLabel("Loan amount").fill("6,00,000");
+    await asha.getByLabel("Date the money is given").fill(addDays(today, -70));
+    await asha.getByLabel("First monthly date").fill(addDays(today, -40));
+    await asha.getByLabel("Yearly interest").fill("12");
+    await asha.getByLabel("How it is repaid").selectOption("interest_only");
+    await expect(asha.getByText("₹6,000", { exact: true }).first()).toBeVisible();
+    await clean(asha, "02-terms");
+    await asha.getByRole("textbox", { name: "Monthly instalments" }).fill("0");
+    await expect(asha.getByText("There must be at least 1 instalment.")).toBeVisible();
+    await asha.getByRole("textbox", { name: "Monthly instalments" }).fill("12");
+    await press(asha, "Save these terms");
+    await heading(asha, "Invite the borrower");
+  });
+
+  await test.step("the borrower joins with the link, once", async () => {
+    await press(asha, "Make an invite link");
+    const url = await linkValue(asha);
+    expect(await asha.getByRole("link", { name: "Open WhatsApp" }).getAttribute("href")).toContain(encodeURIComponent(url));
+    await clean(asha, "03-invite");
+    await ravi.goto(url);
+    await heading(ravi, "Asha wants to agree a loan with you");
+    await clean(ravi, "04-invited");
+    await ravi.getByLabel("Your name").fill("Ravi");
+    await ravi.getByLabel("Choose a password").fill("another long password");
+    await press(ravi, "Join and continue");
+    await heading(ravi, "Asha suggested these terms");
+    await ravi.goto(url);
+    await heading(ravi, "This link no longer works");
+  });
+
+  await test.step("the borrower suggests a change and the lender accepts it", async () => {
+    await ravi.goto("/");
+    await ravi.getByRole("link", { name: "Suggest changes" }).click();
+    await ravi.getByText("Missed payments, paying early and more").click();
+    await ravi.getByRole("textbox", { name: "Late fee" }).fill("100");
+    await press(ravi, "Send these terms");
+    await heading(ravi, "Waiting for Asha");
+    await asha.goto("/");
+    await heading(asha, "Ravi suggested these terms");
+    await clean(asha, "05-accept");
+    await asha.getByRole("checkbox").check();
+    await press(asha, "Accept and start the loan");
+  });
+
+  await test.step("the missed payment has compounded and the fee was added", async () => {
+    // Loan 6,00,000 + first month's 6,000 + the month that followed at 1% of 6,06,000, if that month has ended.
+    const secondMonthEnded = addMonths(addDays(today, -40), 1) <= today;
+    const balance = secondMonthEnded ? "₹6,12,160" : "₹6,06,100";
+    await heading(asha, `Ravi owes ${balance}`);
+    await expect(asha.getByText(/joined ₹6,000 of unpaid interest/)).toBeVisible();
+    await expect(asha.getByText("added a ₹100 late fee", { exact: false }).first()).toBeVisible();
+    await clean(asha, "06-late");
+    const remind = await asha.getByRole("link", { name: "Remind on WhatsApp" }).getAttribute("href");
+    expect(decodeURIComponent(remind!)).toContain("Hi Ravi, a gentle reminder that");
+  });
+
+  await test.step("a payment made in time but confirmed late removes the extra", async () => {
+    await ravi.goto("/");
+    await ravi.getByLabel("Amount").fill("6000");
+    await ravi.getByLabel("Date it was paid").fill(addDays(today, -35));
+    await ravi.getByLabel("Note").fill("UPI 1234");
+    await press(ravi, "Mark payment");
+    await expect(ravi.getByText("Waiting for Asha to confirm.", { exact: false })).toBeVisible();
+    await expect(ravi.getByRole("button", { name: "Confirm payment" })).toHaveCount(0);
+    await asha.goto("/");
+    await clean(asha, "07-confirm");
+    await press(asha, "Confirm payment");
+    await expect(asha.getByRole("heading", { name: "Save your copy" })).toBeVisible();
+    await expect(asha.getByText(/took back .*₹6,000/)).toBeVisible();
+    await expect(asha.getByText(/₹100 of late fee/)).toBeVisible();
+    await expect(asha.getByText("Every entry matches the one before it.", { exact: false })).toBeVisible();
+  });
+
+  await test.step("both can download the full history", async () => {
+    for (const page of [asha, ravi]) {
+      await page.goto("/");
+      const [pdf] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download PDF" }).click()]);
+      const file = await readFile(await pdf.path());
+      expect(file.subarray(0, 5).toString()).toBe("%PDF-");
+      await pdf.saveAs(".e2e/history.pdf");
+      const [json] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download data" }).click()]);
+      const data = JSON.parse(await readFile(await json.path(), "utf8"));
+      expect(data.payments[0]).toMatchObject({ amount: 6_000_00, status: "confirmed" });
+      expect(JSON.stringify(data)).not.toMatch(/argon2|password_?hash/i);
+      await page.reload();
+      await expect(page.getByRole("heading", { name: "Your copy" })).toBeVisible();
+    }
+  });
+
+  await test.step("a rejected payment changes nothing and says why", async () => {
+    await ravi.getByLabel("Amount").fill("500");
+    await press(ravi, "Mark payment");
+    await asha.goto("/");
+    await asha.getByText("Something is wrong").click();
+    await asha.getByLabel("What is wrong?").fill("I did not get this");
+    await press(asha, "Reject payment");
+    await expect(asha.getByText("“I did not get this”").first()).toBeVisible();
+  });
+
+  await test.step("the lender resets the borrower's password", async () => {
+    await asha.getByText("Ravi forgot their password").click();
+    await press(asha, "Make a reset link");
+    const url = await linkValue(asha);
+    await ravi.goto("/");
+    await expect(ravi.getByText("Asha made a password reset link for your account.")).toBeVisible();
+    const phone = await (await browser.newContext()).newPage();
+    await phone.goto(url);
+    await clean(phone, "08-reset");
+    await phone.getByLabel("New password").fill("a brand new password");
+    await press(phone, "Save new password");
+    await heading(phone, /^You owe/);
+    await expect(phone.getByText("set a new password with a reset link made by Asha")).toBeVisible();
+    await ravi.goto("/");
+    await ravi.waitForURL("**/sign-in");
+    await clean(ravi, "09-sign-in");
+    await signIn(ravi, "Borrower", "another long password");
+    await expect(ravi.getByText("That password is not right.")).toBeVisible();
+    await signIn(ravi, "Borrower", "a brand new password");
+    await heading(ravi, /^You owe/);
+  });
+
+  await test.step("they agree new terms that forgive part of the loan", async () => {
+    await asha.goto("/change");
+    await asha.getByLabel("Forgive part of it").fill("6000");
+    await asha.getByLabel("Yearly interest").fill("0");
+    await asha.getByRole("textbox", { name: "Monthly instalments" }).fill("6");
+    await asha.getByLabel("First monthly date").fill(addMonths(today, 1));
+    await asha.getByLabel("How it is repaid").selectOption("emi");
+    await clean(asha, "10-change");
+    await press(asha, "Suggest these terms");
+    await expect(asha.getByRole("heading", { name: "You suggested new terms" })).toBeVisible();
+    await ravi.goto("/");
+    await clean(ravi, "11-change-request");
+    await press(ravi, "Accept the new terms");
+    await expect(ravi.getByText(`Next, on ${showDay(addMonths(today, 1))}`)).toBeVisible();
+  });
+
+  await test.step("the borrower closes the loan early", async () => {
+    const text = await ravi.getByText(/Closing the whole loan today takes/).innerText();
+    await ravi.getByLabel("Amount").fill(/₹([\d,.]+\d)/.exec(text)![1]!);
+    await ravi.getByLabel("If it is more than what is due").selectOption("prepayment");
+    await press(ravi, "Mark payment");
+    await expect(ravi.getByText("1 payment needs an answer")).toBeVisible();
+    await asha.goto("/");
+    await press(asha, "Confirm payment");
+    await heading(asha, "This loan is fully paid");
+    await clean(asha, "12-closed");
+  });
+  // Next.js reports nothing else; expected refusals are shown on the page, not as errors.
+  expect(problems).toEqual([]);
+});
+
+test("strangers see nothing", async ({ page, request }) => {
+  for (const path of ["/", "/terms", "/change"]) {
+    await page.goto(path);
+    expect(new URL(page.url()).pathname).toBe("/sign-in");
+  }
+  for (const format of ["pdf", "json"]) {
+    const reply = await request.get(`/download/${format}`, { maxRedirects: 0 });
+    expect(reply.status()).toBe(303);
+  }
+  await page.goto("/invite/made-up");
+  await heading(page, "This link no longer works");
+  await page.goto("/reset/made-up");
+  await heading(page, "This link no longer works");
+  await page.goto("/setup");
+  await page.getByLabel("Setup code").fill("e2e-setup-code-0123456789");
+  await page.getByLabel("Your name").fill("Mallory");
+  await page.getByLabel("New password").fill("a stranger's password");
+  await press(page, "Create lender account");
+  await expect(page.getByText("This copy already has a lender.", { exact: false })).toBeVisible();
+  await page.goto("/about");
+  await clean(page, "13-about");
+  await page.goto("/recover");
+  await clean(page, "14-recover");
+});
