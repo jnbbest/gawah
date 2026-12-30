@@ -9,6 +9,7 @@ import { positionOn } from "@/lib/loan/book";
 import { todayInIndia } from "@/lib/loan/dates";
 import { amountCarriedOver } from "@/lib/loan/engine";
 import { readTermsForm } from "@/lib/loan/form";
+import { readPast } from "@/lib/loan/past";
 import { readMoney } from "@/lib/loan/money";
 import { clearSessionCookie, currentPerson, sessionToken, setSessionCookie, siteAddress, visitorKey } from "@/lib/request";
 
@@ -21,7 +22,8 @@ const text = (form: FormData, key: string) => {
   const value = form.get(key);
   return typeof value === "string" ? value : "";
 };
-const entryNumber = (form: FormData, key: string) => (/^\d{1,9}$/.test(text(form, key)) ? Number(text(form, key)) : -1);
+// Payments listed when the loan started have numbers such as 7.012.
+const entryNumber = (form: FormData, key: string) => (/^\d{1,9}(\.\d{1,3})?$/.test(text(form, key)) ? Number(text(form, key)) : -1);
 
 /** For actions that end with the person signed in. */
 async function enter(run: () => Promise<Result>): Promise<FormState> {
@@ -115,7 +117,7 @@ export async function proposeTermsAction(_: FormState, form: FormData): Promise<
   const read = readTermsForm(form);
   if (!read.ok) return { error: read.error };
   const seen = text(form, "seen") === "" ? null : entryNumber(form, "seen");
-  return change(async (person) => proposeTerms(await getDb(), person, read.terms, seen));
+  return change(async (person) => proposeTerms(await getDb(), person, read.terms, seen, undefined, readPast(text(form, "paid"))));
 }
 
 export async function acceptTermsAction(_: FormState, form: FormData): Promise<FormState> {

@@ -1,11 +1,14 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import type { Day } from "@/lib/loan/dates";
 import { planEmi, previewPlan } from "@/lib/loan/engine";
 import { readTermsForm } from "@/lib/loan/form";
 import { showMoney } from "@/lib/loan/money";
+import type { PastPayment } from "@/lib/loan/past";
 import { termsSchema, type Terms } from "@/lib/loan/terms";
 import { ActionForm, type FormAction } from "./action-form";
+import { PastPayments } from "./past-payments";
 import { MissedExample, PlanSummary, PlanTable } from "./terms-view";
 
 const showEmi = (terms: Terms) => showMoney(planEmi(terms)).replace("₹", "");
@@ -29,6 +32,8 @@ export function TermsForm(props: {
   /** Changes when someone else saves newer terms, so old edits cannot overwrite them. */
   seen: number | null;
   fixed?: { amount: number; givenOn: string };
+  /** For the first terms: payments made before the loan was written down. */
+  past?: { today: Day; paid: PastPayment[] };
 }) {
   const { start, fixed } = props;
   const [result, setResult] = useState(() => ({
@@ -172,6 +177,7 @@ export function TermsForm(props: {
           <PlanTable rows={rows} />
         </details>
       )}
+      {props.past && <PastPayments terms={result.terms} today={props.past.today} start={props.past.paid} />}
     </ActionForm>
   );
 }

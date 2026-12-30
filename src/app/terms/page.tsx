@@ -34,6 +34,7 @@ export default async function TermsPage() {
         button={book.proposal ? "Send these terms" : "Save these terms"}
         start={book.proposal?.terms ?? blank}
         seen={book.proposal?.seq ?? null}
+        past={{ today, paid: book.proposal?.paid ?? [] }}
       />
     </>
   );

@@ -3,11 +3,13 @@ import Link from "next/link";
 import { joinAction } from "@/app/actions";
 import { NameField, NewPasswordField } from "@/components/account-fields";
 import { ActionForm } from "@/components/action-form";
+import { PastSummary } from "@/components/past-view";
 import { MissedExample, PlanSummary, TermsList } from "@/components/terms-view";
 import { getDb } from "@/db/client";
 import { readHistory } from "@/lib/history";
 import { peekLink } from "@/lib/links";
 import { openBook } from "@/lib/loan/book";
+import { todayInIndia } from "@/lib/loan/dates";
 import { previewPlan } from "@/lib/loan/engine";
 import { currentPerson } from "@/lib/request";
 
@@ -45,6 +47,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
       <PlanSummary rows={rows} terms={proposal.terms} />
       <TermsList terms={proposal.terms} />
       <MissedExample rows={rows} terms={proposal.terms} />
+      <PastSummary terms={proposal.terms} paid={proposal.paid} today={todayInIndia()} />
       <section className="mt-10">
         <h2>Join as the borrower</h2>
         <p className="mt-1 text-muted">Joining does not accept the loan. You can accept or suggest changes next.</p>

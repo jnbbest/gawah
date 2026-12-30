@@ -80,11 +80,27 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
     await expect(months).toHaveValue("13");
     await expect(asha.getByText("then a last payment of")).toBeVisible();
     await clean(asha, "02c-chosen-emi");
+    // The loan began 70 days ago, so earlier payments can be listed.
+    const paidCount = asha.getByLabel("How many instalments are already paid?");
+    await expect(paidCount).toHaveValue("0");
+    await expect(asha.getByText(/months? (is|are) not fully paid/)).toBeVisible();
+    await paidCount.fill("1");
+    await asha.getByLabel("Date instalment 1 was paid").fill(addDays(today, -38));
+    await expect(asha.getByText("₹50,000 in 1 payment.")).toBeVisible();
+    await press(asha, "Add an extra or part payment");
+    await expect(asha.getByText("Enter the date of each payment.")).toBeVisible();
+    await clean(asha, "02d-past");
+    await press(asha, "Remove extra payment 1");
     // Saved and opened again, a chosen EMI is still there.
     await press(asha, "Save these terms");
     await heading(asha, "Invite the borrower");
     await expect(asha.getByText("₹50,000, and the last payment is whatever is left")).toBeVisible();
+    await expect(asha.getByText("₹50,000 in 1 payment.")).toBeVisible();
+    await clean(asha, "02e-past-saved");
     await asha.goto("/terms");
+    await expect(paidCount).toHaveValue("1");
+    await expect(asha.getByLabel("Date instalment 1 was paid")).toHaveValue(addDays(today, -38));
+    await paidCount.fill("0");
     await expect(emi).toHaveValue("50,000");
     await expect(months).toHaveValue("13");
     await style.selectOption("interest_only");

@@ -17,8 +17,8 @@ export function describe({ action, details }: Pick<HistoryEntry, "action" | "det
     case "account.recovered": return "set a new lender password with the setup code";
     case "invite.created": return `made an invite link for the borrower, valid for ${d.days} days`;
     case "reset.link_created": return `made a password reset link for ${d.for}, valid for ${d.hours} hours`;
-    case "loan.proposed": return `suggested terms for a ${showMoney(d.terms.amount)} loan`;
-    case "loan.accepted": return `accepted the terms, and the ${showMoney(d.terms.amount)} loan started`;
+    case "loan.proposed": return `suggested terms for a ${showMoney(d.terms.amount)} loan${already(d.paid)}`;
+    case "loan.accepted": return `accepted the terms, and the ${showMoney(d.terms.amount)} loan started${already(d.paid)}`;
     case "change.proposed":
       return `suggested new terms for the ${showMoney(d.carriedOver)} still owed${d.forgive ? `, forgiving ${showMoney(d.forgive)}` : ""}`;
     case "change.accepted": return `accepted the new terms, with ${showMoney(d.terms.amount)} left to pay${d.forgive ? ` after forgiving ${showMoney(d.forgive)}` : ""}`;
@@ -36,6 +36,13 @@ export function describe({ action, details }: Pick<HistoryEntry, "action" | "det
     case "rules.applied": return describeRules(d.added, d.reversed);
     default: return action;
   }
+}
+
+/** Payments made before the loan was written down, listed one by one so the record is complete. */
+function already(paid: { paidOn: string; amount: number }[] = []): string {
+  if (paid.length === 0) return "";
+  const total = showMoney(paid.reduce((sum, p) => sum + p.amount, 0));
+  return `, with ${total} already paid: ${paid.map((p) => `${showMoney(p.amount)} on ${showDay(p.paidOn)}`).join(", ")}`;
 }
 
 const CHARGE_NAMES: Record<string, string> = {

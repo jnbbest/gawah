@@ -5,6 +5,7 @@
 import type { HistoryEntry } from "../history";
 import type { Day } from "./dates";
 import { runLoan, type Change, type Snapshot } from "./engine";
+import { pastSeq, type PastPayment } from "./past";
 import type { Terms } from "./terms";
 
 export type PaymentStatus = "waiting" | "confirmed" | "rejected" | "withdrawn" | "cancelled";
@@ -30,7 +31,7 @@ export type ChangeProposal = Proposal & { forgive: number; carriedOver: number }
 
 export type Book = {
   /** Terms waiting for an answer before the loan starts. */
-  proposal: Proposal | null;
+  proposal: (Proposal & { paid: PastPayment[] }) | null;
   /** Terms both accepted at the start. */
   loan: { terms: Terms; acceptedAt: Date } | null;
   changeProposal: ChangeProposal | null;
@@ -55,10 +56,18 @@ export function openBook(entries: HistoryEntry[]): Book {
     const by = { byId: actorId ?? "", byName: actorName };
     switch (action) {
       case "loan.proposed":
-        book.proposal = { seq, terms: d.terms, ...by };
+        book.proposal = { seq, terms: d.terms, paid: d.paid ?? [], ...by };
         break;
       case "loan.accepted":
-        if (book.proposal) book.loan = { terms: book.proposal.terms, acceptedAt: at };
+        if (book.proposal) {
+          const { terms, paid, byId, byName } = book.proposal;
+          book.loan = { terms, acceptedAt: at };
+          // Accepting the terms confirms the payments listed with them.
+          book.payments = paid.map((p, index) => ({
+            seq: pastSeq(seq, index), amount: p.amount, paidOn: p.paidOn, kind: p.kind, note: "Paid before this record began", byId, byName,
+            markedAt: at, status: "confirmed", reason: "", cancelAskedBy: null, cancelReason: "",
+          }));
+        }
         book.proposal = null;
         break;
       case "change.proposed":

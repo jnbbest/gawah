@@ -82,6 +82,7 @@ Status: agreed on 2026-12-28 and built. Details settled while building are at th
 - **Paying more than is due:** the payer chooses to keep the rest for the next instalment or to lower the loan now.
 - **Paying everything:** once a payment covers the whole closing amount, the loan closes, whichever option was chosen.
 - **Automatic entries:** charges worked out together are written as one entry, so the history stays readable.
+- **Older loans:** when the money was given in the past, the terms also list the payments already made, with dates. Both people agree to them together with the terms, and anything not paid is counted as missed under the same rules.
 - **Loan date:** within the last 10 years or the next year.
 - **Unwanted reset link:** the person it is for sees a warning and can cancel it.
 - **Closing early:** the month in progress is charged in full, unless it started that day.

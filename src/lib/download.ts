@@ -7,10 +7,10 @@ import type { HistoryEntry } from "./history";
 import { positionOn, type Book } from "./loan/book";
 import type { Day } from "./loan/dates";
 
-/** True when a payment was confirmed after this person last saved a copy. */
+/** True when the loan started or a payment was confirmed after this person last saved a copy. */
 export async function needsDownload(db: Db, person: Person, entries: HistoryEntry[]): Promise<boolean> {
   const [row] = await db.select({ last: people.lastDownload }).from(people).where(eq(people.id, person.id));
-  return entries.some((e) => e.action === "payment.confirmed" && e.seq > (row?.last ?? 0));
+  return entries.some((e) => (e.action === "payment.confirmed" || e.action === "loan.accepted") && e.seq > (row?.last ?? 0));
 }
 
 export async function noteDownload(db: Db, person: Person, entries: HistoryEntry[]): Promise<void> {

@@ -7,6 +7,7 @@ import { openBook, positionOn, type Book } from "./book";
 import { addMonths, isDay, todayInIndia, type Day } from "./dates";
 import { amountCarriedOver } from "./engine";
 import { showMoney } from "./money";
+import { checkPast } from "./past";
 import { termsSchema, type Terms } from "./terms";
 
 export type Outcome = { ok: true } | { ok: false; error: string };
@@ -73,7 +74,7 @@ async function act(db: Db, person: Person, asked: Day | undefined, decide: (now:
 
 const CHANGED = "This was changed in the meantime. Please look at the latest version.";
 
-export async function proposeTerms(db: Db, person: Person, input: Terms, seen: number | null, date?: Day): Promise<Outcome> {
+export async function proposeTerms(db: Db, person: Person, input: Terms, seen: number | null, date?: Day, past: unknown = []): Promise<Outcome> {
   const parsed = termsSchema.safeParse(input);
   if (!parsed.success) return no(firstProblem(parsed.error));
   return act(db, person, date, ({ book, today }) => {
@@ -84,7 +85,9 @@ export async function proposeTerms(db: Db, person: Person, input: Terms, seen: n
     if (book.loan) return no("The loan has already started. Suggest a change of terms instead.");
     if (!book.proposal && person.role !== "lender") return no("The lender writes the first terms.");
     if ((book.proposal?.seq ?? null) !== seen) return no(CHANGED);
-    return { action: "loan.proposed", details: { terms: parsed.data } };
+    const checked = checkPast(parsed.data, past, today);
+    if (!checked.ok) return checked;
+    return { action: "loan.proposed", details: { terms: parsed.data, paid: checked.paid } };
   });
 }
 
@@ -93,7 +96,7 @@ export async function acceptTerms(db: Db, person: Person, proposal: number, date
     if (book.proposal?.seq !== proposal) return no(CHANGED);
     if (book.proposal.byId === person.id) return no("The other person needs to accept these terms.");
     if (!borrowerJoined) return no("The borrower has not joined yet.");
-    return { action: "loan.accepted", details: { proposal, terms: book.proposal.terms } };
+    return { action: "loan.accepted", details: { proposal, terms: book.proposal.terms, paid: book.proposal.paid } };
   });
 }
 

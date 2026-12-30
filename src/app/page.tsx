@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { ActionForm } from "@/components/action-form";
 import { LinkMaker } from "@/components/link-maker";
 import { MarkPayment, OpenPayments, PaymentList } from "@/components/payments";
+import { PastSummary } from "@/components/past-view";
 import { MissedExample, PlanSummary, PlanTable, TermsList } from "@/components/terms-view";
 import { getDb } from "@/db/client";
 import { bothPeople, type Person } from "@/lib/accounts";
@@ -37,7 +38,7 @@ export default async function HomePage() {
       {position ? (
         <RunningLoan me={me} other={other!} book={book} position={position} today={today} site={await siteAddress()} />
       ) : (
-        <Agreement me={me} other={other} book={book} />
+        <Agreement today={today} me={me} other={other} book={book} />
       )}
       <Downloads ask={await needsDownload(db, me, entries)} />
       <History entries={entries} />
@@ -62,7 +63,7 @@ export default async function HomePage() {
 }
 
 /** Everything before the loan starts. */
-function Agreement({ me, other, book }: { me: Person; other?: Person; book: Book }) {
+function Agreement({ me, other, book, today }: { me: Person; other?: Person; book: Book; today: string }) {
   const { proposal } = book;
   if (!proposal) {
     return (
@@ -94,6 +95,7 @@ function Agreement({ me, other, book }: { me: Person; other?: Person; book: Book
       <PlanSummary rows={rows} terms={proposal.terms} />
       <TermsList terms={proposal.terms} />
       <MissedExample rows={rows} terms={proposal.terms} />
+      <PastSummary terms={proposal.terms} paid={proposal.paid} today={today} />
       <details className="mt-3">
         <summary className="text-link">See every monthly payment</summary>
         <PlanTable rows={rows} />
@@ -238,7 +240,7 @@ function Downloads({ ask }: { ask: boolean }) {
     <section className={ask ? "mt-10 rounded-lg bg-leaf-soft px-4 py-4" : "mt-10"}>
       <h2>{ask ? "Save your copy" : "Your copy"}</h2>
       <p className="mt-1 text-muted">
-        {ask ? "A payment was confirmed since your last download. " : ""}Keep the full history somewhere safe. It shows what you both agreed if this site is ever lost or changed.
+        {ask ? "The loan started or a payment was confirmed since your last download. " : ""}Keep the full history somewhere safe. It shows what you both agreed if this site is ever lost or changed.
       </p>
       <div className="mt-3 grid grid-cols-2 gap-3">
         <a className="button-second" href="/download/pdf" download>Download PDF</a>
