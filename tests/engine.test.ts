@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { addDays, addMonths, daysBetween, isDay, todayInIndia } from "@/lib/loan/dates";
-import { amountCarriedOver, emiFor, previewPlan, runLoan, type Change, type Payment } from "@/lib/loan/engine";
+import { amountCarriedOver, emiFor, monthsForEmi, planEmi, previewPlan, runLoan, type Change, type Payment } from "@/lib/loan/engine";
 import { readMoney, readPercent, showMoney } from "@/lib/loan/money";
 import { termsSchema, type Terms } from "@/lib/loan/terms";
 
@@ -13,6 +13,21 @@ const emiLoan: Terms = { ...base, amount: 1_00_000_00, style: "emi" };
 let seq = 0;
 const pay = (paidOn: string, rupees: number, kind: Payment["kind"] = "instalment"): Payment => ({ seq: ++seq, paidOn, amount: Math.round(rupees * 100), kind });
 const total = <T,>(items: T[], of: (item: T) => number) => items.reduce((t, i) => t + of(i), 0);
+
+describe("months and EMI", () => {
+  const loan: Terms = { ...base, style: "emi" };
+  test("known EMIs for 6 lakh at 12%", () => {
+    expect([1, 12, 24, 60].map((instalments) => planEmi({ ...loan, instalments }))).toEqual([6_06_000_00, 53_309_27, 28_244_08, 13_346_67]);
+  });
+  test.each([loan, { ...loan, yearlyRate: 0 }, { ...loan, holidayMonths: 3 }])("an EMI leads back to its months (%#)", (terms) => {
+    for (const instalments of [1, 2, 12, 60, 360]) expect(monthsForEmi(terms, planEmi({ ...terms, instalments }))).toBe(instalments);
+  });
+  test("a round EMI uses the fewest months that keep within it", () => {
+    expect(monthsForEmi(loan, 50_000_00)).toBe(13);
+    expect(monthsForEmi(loan, 10_00_000_00)).toBe(1);
+    expect(monthsForEmi(loan, 6_000_00)).toBeNull();
+  });
+});
 
 describe("dates and amounts", () => {
   test("month ends stay sensible, including leap years", () => {

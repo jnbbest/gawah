@@ -14,7 +14,7 @@ Status: agreed on 2026-12-28 and built. Details settled while building are at th
 7. **Download:** after every confirmation, both are offered the full history as a PDF and a data file.
 
 ## Agreement options, set once at the start
-- **Amount and dates:** amount (in rupees, shown Indian style, such as ₹1,00,000), date given, first due date, and number of monthly instalments.
+- **Amount and dates:** amount (in rupees, shown Indian style, such as ₹1,00,000), date given, first due date, and number of months. For EMI loans, typing the EMI works out the months instead.
 - **Interest:** a fixed yearly rate, charged on what is still owed (reducing balance, as banks do). It is counted monthly, never daily: 12% a year is 1% a month. 0% is allowed.
 - **Repayment style:** equal instalments (EMI, the default), interest only with the full amount at the end, or everything in one payment at the end.
 - **Holiday period:** optional months before instalments start, with interest counting or not.

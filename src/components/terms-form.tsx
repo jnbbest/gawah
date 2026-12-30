@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { previewPlan } from "@/lib/loan/engine";
+import { monthsForEmi, planEmi, previewPlan } from "@/lib/loan/engine";
 import { readTermsForm } from "@/lib/loan/form";
-import { showMoney } from "@/lib/loan/money";
+import { readMoney, showMoney } from "@/lib/loan/money";
 import { termsSchema, type Terms } from "@/lib/loan/terms";
 import { ActionForm, type FormAction } from "./action-form";
 import { MissedExample, PlanSummary, PlanTable } from "./terms-view";
 
+const showEmi = (terms: Terms) => showMoney(planEmi(terms)).replace("₹", "");
 const plain = (hundredths: number) => String(hundredths / 100);
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -35,12 +36,51 @@ export function TermsForm(props: {
     problem: "Enter the loan amount to see the repayment plan.",
   }));
 
-  const check = (form: FormData) => {
+  const [months, setMonths] = useState(String(start.instalments));
+  const [emi, setEmi] = useState(() => (result.terms ? showEmi(result.terms) : ""));
+  const [style, setStyle] = useState(start.style);
+
+  /** Works out the months from a typed EMI. Returns a problem to show, or null. */
+  const fillMonths = (form: FormData): string | null => {
+    form.set("instalments", "1");
     const read = readTermsForm(form, fixed);
-    if (!read.ok) return setResult({ terms: null, problem: read.error });
-    if (fixed && read.terms.amount === 0) return setResult({ terms: null, problem: "This forgives everything, so the loan will be closed." });
+    if (!read.ok) return read.error;
     const parsed = termsSchema.safeParse(read.terms);
-    setResult(parsed.success ? { terms: parsed.data, problem: "" } : { terms: null, problem: parsed.error.issues[0]?.message ?? "" });
+    if (!parsed.success) return parsed.error.issues[0]?.message ?? "Check the terms.";
+    const wanted = readMoney(String(form.get("emi")));
+    if (wanted === null) return "Enter the monthly EMI, for example 10,000.";
+    const found = monthsForEmi(parsed.data, wanted);
+    if (found === null) {
+      return `That EMI is too small to repay the loan within 360 months. It must be at least ${showMoney(planEmi({ ...parsed.data, instalments: 360 }))}.`;
+    }
+    form.set("instalments", String(found));
+    return null;
+  };
+
+  const check = (form: FormData, edited: string) => {
+    const isEmi = form.get("style") === "emi";
+    // The months stay empty until a typed EMI makes sense, so a half-typed one cannot be sent.
+    const fromEmi = isEmi && (edited === "emi" || (edited !== "instalments" && !form.get("instalments") && Boolean(form.get("emi"))));
+    if (fromEmi) {
+      const problem = fillMonths(form);
+      setMonths(problem ? "" : String(form.get("instalments")));
+      if (problem) return setResult({ terms: null, problem });
+    }
+    const terms = preview(form);
+    if (terms && isEmi && edited !== "emi") setEmi(showEmi(terms));
+    if (!terms && edited === "instalments") setEmi("");
+  };
+
+  const preview = (form: FormData): Terms | null => {
+    const show = (terms: Terms | null, problem = "") => {
+      setResult({ terms, problem });
+      return terms;
+    };
+    const read = readTermsForm(form, fixed);
+    if (!read.ok) return show(null, read.error);
+    if (fixed && read.terms.amount === 0) return show(null, "This forgives everything, so the loan will be closed.");
+    const parsed = termsSchema.safeParse(read.terms);
+    return parsed.success ? show(parsed.data) : show(null, parsed.error.issues[0]?.message);
   };
   const rows = result.terms ? previewPlan(result.terms) : [];
 
@@ -61,23 +101,37 @@ export function TermsForm(props: {
           </Field>
         </>
       )}
-      <div className="grid grid-cols-2 gap-4">
-        <Field label="Yearly interest (%)" hint="0 for none.">
-          <input className="field" name="yearlyRate" inputMode="decimal" defaultValue={plain(start.yearlyRate)} required />
-        </Field>
-        <Field label="Monthly instalments">
-          <input className="field" name="instalments" inputMode="numeric" defaultValue={start.instalments} required />
-        </Field>
-      </div>
-      <Field label="First monthly date" hint={`Within 45 days of ${fixed ? "today" : "giving the money"}. Later dates follow each month.`}>
-        <input className="field" name="firstDueOn" type="date" defaultValue={start.firstDueOn} required />
+      <Field label="Yearly interest (%)" hint="0 for none.">
+        <input className="field" name="yearlyRate" inputMode="decimal" defaultValue={plain(start.yearlyRate)} required />
       </Field>
       <Field label="How it is repaid">
-        <select className="field" name="style" defaultValue={start.style}>
+        <select className="field" name="style" value={style} onChange={(e) => setStyle(e.target.value as Terms["style"])}>
           <option value="emi">Equal monthly instalments (EMI)</option>
           <option value="interest_only">Interest each month, full amount at the end</option>
           <option value="one_payment">Everything in one payment at the end</option>
         </select>
+      </Field>
+      <div>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Number of months">
+            <input className="field" name="instalments" inputMode="numeric" value={months} onChange={(e) => setMonths(e.target.value)} required />
+          </Field>
+          {style === "emi" && (
+            <Field label="Monthly EMI (₹)">
+              <input
+                className="field" name="emi" inputMode="decimal" value={emi}
+                onChange={(e) => setEmi(e.target.value)}
+                onBlur={() => result.terms && setEmi(showEmi(result.terms))}
+              />
+            </Field>
+          )}
+        </div>
+        {style === "emi" && (
+          <p className="mt-1 text-sm text-muted">Fill in either one and the other is worked out. The EMI is adjusted to fit whole months.</p>
+        )}
+      </div>
+      <Field label="First monthly date" hint={`Within 45 days of ${fixed ? "today" : "giving the money"}. Later dates follow each month.`}>
+        <input className="field" name="firstDueOn" type="date" defaultValue={start.firstDueOn} required />
       </Field>
 
       <details className="rounded-lg border border-line px-4 py-3">

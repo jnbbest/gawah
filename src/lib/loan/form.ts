@@ -22,7 +22,7 @@ export function readTermsForm(form: FormData, fixed?: { amount: Paise; givenOn: 
   if (amount === null) return problem("Enter the loan amount, for example 1,00,000.");
   if (!givenOn) return problem("Enter the date the money is given.");
   if (!text("firstDueOn")) return problem("Enter the first monthly date.");
-  if (instalments === null) return problem("Enter the number of monthly instalments, for example 12.");
+  if (instalments === null) return problem("Enter the number of months, for example 12.");
   if (yearlyRate === null) return problem("Enter the yearly interest rate, for example 12. Use 0 for no interest.");
   if (holidayMonths === null) return problem("Enter the number of holiday months. Use 0 for none.");
   if (graceDays === null) return problem("Enter the grace days, for example 30.");

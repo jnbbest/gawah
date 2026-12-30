@@ -12,7 +12,8 @@ export function ActionForm(props: {
   busy?: string;
   look?: "main" | "second" | "link";
   className?: string;
-  onEdit?: (form: FormData) => void;
+  /** Gets the answers so far and the name of the box that was just edited. */
+  onEdit?: (form: FormData, edited: string) => void;
   children?: ReactNode;
 }) {
   const [state, submit, pending] = useActionState(props.action, null);
@@ -26,7 +27,7 @@ export function ActionForm(props: {
         const form = new FormData(event.currentTarget);
         startTransition(() => submit(form));
       }}
-      onChange={props.onEdit && ((event) => props.onEdit?.(new FormData(event.currentTarget)))}
+      onChange={props.onEdit && ((event) => props.onEdit?.(new FormData(event.currentTarget), (event.target as unknown as HTMLInputElement).name))}
       className={props.className ?? "mt-6 space-y-5"}
     >
       {props.children}

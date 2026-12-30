@@ -395,3 +395,20 @@ export function amountCarriedOver(snapshot: Snapshot): Paise {
 }
 
 export const previewPlan = (terms: Terms): PlanRow[] => new Loan(terms).plan();
+
+/** The equal monthly payment these terms lead to. */
+export const planEmi = (terms: Terms): Paise => previewPlan(terms).find((row) => row.total > 0)?.total ?? 0;
+
+/** The fewest months that keep the EMI within an amount, or null if 360 months are not enough. */
+export function monthsForEmi(terms: Terms, emi: Paise): number | null {
+  const fits = (instalments: number) => planEmi({ ...terms, instalments }) <= emi;
+  let low = 1;
+  let high = 360;
+  if (!fits(high)) return null;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (fits(middle)) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}

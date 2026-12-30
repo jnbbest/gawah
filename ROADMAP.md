@@ -27,7 +27,7 @@ Each stage ends with something that works and can be checked.
 
 ### Stage 1.2: Loan agreement
 - [x] Loan calculator: equal instalments (EMI), interest only, or one payment at the end
-- [x] Agreement form: amount, dates, monthly instalments, yearly interest rate (0% allowed), holiday period, prepayment, grace days, late fee, notes
+- [x] Agreement form: amount, dates, number of months or EMI, yearly interest rate (0% allowed), holiday period, prepayment, grace days, late fee, notes
 - [x] Full repayment schedule shown before sending
 - [x] One-time invite link that expires after 7 days
 - [x] Borrower sets their own password
