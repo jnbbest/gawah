@@ -13,6 +13,9 @@ export function termRows(terms: Terms): [string, string][] {
     ["Interest", interestBearing ? `${showPercent(terms.yearlyRate)} a year, counted monthly on what is still owed` : "None"],
     ["Repayment", STYLE_NAMES[terms.style]],
     ["Length", `${months(terms.instalments)}${terms.holidayMonths ? ` after ${months(terms.holidayMonths)} of holiday` : ""}`],
+    ...(terms.style === "emi" && terms.emi
+      ? [["Monthly EMI", `${showMoney(terms.emi)}, and the last payment is whatever is left`] as [string, string]]
+      : []),
     ["First monthly date", showDay(terms.firstDueOn)],
     ...(terms.holidayMonths && interestBearing
       ? [["Holiday interest", terms.holidayInterest ? "Joins the loan each month" : "None"] as [string, string]]
@@ -48,13 +51,14 @@ export function PlanSummary({ rows, terms }: { rows: PlanRow[]; terms: Terms }) 
   const first = paid[0];
   const last = paid.at(-1);
   if (!first || !last) return null;
+  const lastDiffers = last.total > first.total * 2 || (terms.emi !== undefined && last.total !== first.total);
   const all = paid.reduce((sum, r) => sum + r.total, 0);
   return (
     <p className="mt-4 rounded-lg bg-leaf-soft px-4 py-3">
       {paid.length === 1 ? (
         <>One payment of <strong>{showMoney(first.total)}</strong> on {showDay(first.dueOn)}.</>
       ) : (
-        <><strong>{showMoney(first.total)}</strong> a month from {showDay(first.dueOn)}{last.total > first.total * 2 ? `, then ${showMoney(last.total)} on ` : " until "}{showDay(last.dueOn)}.</>
+        <><strong>{showMoney(first.total)}</strong> a month from {showDay(first.dueOn)}{lastDiffers ? `, then a last payment of ${showMoney(last.total)} on ` : " until "}{showDay(last.dueOn)}.</>
       )}{" "}
       In total {showMoney(all)}, of which {showMoney(Math.max(0, all - terms.amount))} is interest.
     </p>

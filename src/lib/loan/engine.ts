@@ -130,7 +130,8 @@ class Loan {
     this.holidayLeft = amount > 0 ? terms.holidayMonths : 0;
     this.left = terms.instalments;
     this.month = 0;
-    this.resetEmi = true;
+    this.emi = terms.emi ?? 0;
+    this.resetEmi = !terms.emi;
     this.startPeriod(on);
   }
 
@@ -401,7 +402,7 @@ export const planEmi = (terms: Terms): Paise => previewPlan(terms).find((row) =>
 
 /** The fewest months that keep the EMI within an amount, or null if 360 months are not enough. */
 export function monthsForEmi(terms: Terms, emi: Paise): number | null {
-  const fits = (instalments: number) => planEmi({ ...terms, instalments }) <= emi;
+  const fits = (instalments: number) => planEmi({ ...terms, emi: undefined, instalments }) <= emi;
   let low = 1;
   let high = 360;
   if (!fits(high)) return null;

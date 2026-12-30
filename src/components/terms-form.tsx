@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { monthsForEmi, planEmi, previewPlan } from "@/lib/loan/engine";
+import { planEmi, previewPlan } from "@/lib/loan/engine";
 import { readTermsForm } from "@/lib/loan/form";
-import { readMoney, showMoney } from "@/lib/loan/money";
+import { showMoney } from "@/lib/loan/money";
 import { termsSchema, type Terms } from "@/lib/loan/terms";
 import { ActionForm, type FormAction } from "./action-form";
 import { MissedExample, PlanSummary, PlanTable } from "./terms-view";
@@ -38,37 +38,19 @@ export function TermsForm(props: {
 
   const [months, setMonths] = useState(String(start.instalments));
   const [emi, setEmi] = useState(() => (result.terms ? showEmi(result.terms) : ""));
+  const [choseEmi, setChoseEmi] = useState(start.emi !== undefined);
   const [style, setStyle] = useState(start.style);
 
-  /** Works out the months from a typed EMI. Returns a problem to show, or null. */
-  const fillMonths = (form: FormData): string | null => {
-    form.set("instalments", "1");
-    const read = readTermsForm(form, fixed);
-    if (!read.ok) return read.error;
-    const parsed = termsSchema.safeParse(read.terms);
-    if (!parsed.success) return parsed.error.issues[0]?.message ?? "Check the terms.";
-    const wanted = readMoney(String(form.get("emi")));
-    if (wanted === null) return "Enter the monthly EMI, for example 10,000.";
-    const found = monthsForEmi(parsed.data, wanted);
-    if (found === null) {
-      return `That EMI is too small to repay the loan within 360 months. It must be at least ${showMoney(planEmi({ ...parsed.data, instalments: 360 }))}.`;
-    }
-    form.set("instalments", String(found));
-    return null;
-  };
-
+  /** Whichever box was typed in last stays exactly as typed, and the other one follows. */
   const check = (form: FormData, edited: string) => {
-    const isEmi = form.get("style") === "emi";
-    // The months stay empty until a typed EMI makes sense, so a half-typed one cannot be sent.
-    const fromEmi = isEmi && (edited === "emi" || (edited !== "instalments" && !form.get("instalments") && Boolean(form.get("emi"))));
-    if (fromEmi) {
-      const problem = fillMonths(form);
-      setMonths(problem ? "" : String(form.get("instalments")));
-      if (problem) return setResult({ terms: null, problem });
-    }
+    const chose = edited === "emi" || (edited !== "instalments" && choseEmi);
+    setChoseEmi(chose);
+    form.set("choseEmi", chose ? "yes" : "no");
     const terms = preview(form);
-    if (terms && isEmi && edited !== "emi") setEmi(showEmi(terms));
-    if (!terms && edited === "instalments") setEmi("");
+    if (form.get("style") !== "emi") return;
+    if (chose) setMonths(terms ? String(terms.instalments) : "");
+    else if (terms) setEmi(showEmi(terms));
+    else if (edited === "instalments") setEmi("");
   };
 
   const preview = (form: FormData): Terms | null => {
@@ -87,6 +69,7 @@ export function TermsForm(props: {
   return (
     <ActionForm action={props.action} button={props.button} onEdit={check}>
       <input type="hidden" name="seen" value={props.seen ?? ""} />
+      <input type="hidden" name="choseEmi" value={choseEmi ? "yes" : "no"} />
       {fixed ? (
         <Field label="Forgive part of it (₹)" hint={`Still owed today: ${showMoney(fixed.amount)}. Use 0 to forgive nothing.`}>
           <input className="field" name="forgive" inputMode="decimal" defaultValue="0" required />
@@ -114,20 +97,16 @@ export function TermsForm(props: {
       <div>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Number of months">
-            <input className="field" name="instalments" inputMode="numeric" value={months} onChange={(e) => setMonths(e.target.value)} required />
+            <input className="field" name="instalments" inputMode="numeric" value={months} onChange={(e) => setMonths(e.target.value)} required={!(choseEmi && style === "emi")} />
           </Field>
           {style === "emi" && (
             <Field label="Monthly EMI (₹)">
-              <input
-                className="field" name="emi" inputMode="decimal" value={emi}
-                onChange={(e) => setEmi(e.target.value)}
-                onBlur={() => result.terms && setEmi(showEmi(result.terms))}
-              />
+              <input className="field" name="emi" inputMode="decimal" value={emi} onChange={(e) => setEmi(e.target.value)} />
             </Field>
           )}
         </div>
         {style === "emi" && (
-          <p className="mt-1 text-sm text-muted">Fill in either one and the other is worked out. The EMI is adjusted to fit whole months.</p>
+          <p className="mt-1 text-sm text-muted">Fill in either one and the other is worked out. If you choose the EMI, the last payment is whatever is left.</p>
         )}
       </div>
       <Field label="First monthly date" hint={`Within 45 days of ${fixed ? "today" : "giving the money"}. Later dates follow each month.`}>

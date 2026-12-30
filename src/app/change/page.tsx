@@ -6,8 +6,9 @@ import { getDb } from "@/db/client";
 import { openLoan } from "@/lib/loan/actions";
 import { positionOn } from "@/lib/loan/book";
 import { addMonths, todayInIndia } from "@/lib/loan/dates";
-import { amountCarriedOver } from "@/lib/loan/engine";
+import { amountCarriedOver, monthsForEmi } from "@/lib/loan/engine";
 import { showMoney } from "@/lib/loan/money";
+import type { Terms } from "@/lib/loan/terms";
 import { requirePerson } from "@/lib/request";
 import { proposeChangeAction } from "../actions";
 
@@ -22,6 +23,13 @@ export default async function ChangePage() {
 
   const amount = amountCarriedOver(position);
   const left = Math.max(1, position.upcoming.filter((r) => r.total > 0).length);
+  const start: Terms = {
+    ...position.terms, amount, givenOn: today, firstDueOn: position.upcoming[0]?.dueOn ?? addMonths(today, 1), instalments: left, holidayMonths: 0, emi: undefined,
+  };
+  // Keep an EMI they chose themselves, with the months it now takes.
+  const { emi, prepayEffect } = position.terms;
+  const months = emi && prepayEffect === "shorten" ? monthsForEmi(start, emi) : null;
+  if (months && months > 1) Object.assign(start, { emi, instalments: months });
   return (
     <>
       <Link className="text-link" href="/">Back</Link>
@@ -32,7 +40,7 @@ export default async function ChangePage() {
       <TermsForm
         action={proposeChangeAction}
         button="Suggest these terms"
-        start={{ ...position.terms, amount, givenOn: today, firstDueOn: position.upcoming[0]?.dueOn ?? addMonths(today, 1), instalments: left, holidayMonths: 0 }}
+        start={start}
         seen={null}
         fixed={{ amount, givenOn: today }}
       />

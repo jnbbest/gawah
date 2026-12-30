@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { addDays, addMonths, daysBetween, isDay, todayInIndia } from "@/lib/loan/dates";
 import { amountCarriedOver, emiFor, monthsForEmi, planEmi, previewPlan, runLoan, type Change, type Payment } from "@/lib/loan/engine";
+import { readTermsForm } from "@/lib/loan/form";
 import { readMoney, readPercent, showMoney } from "@/lib/loan/money";
 import { termsSchema, type Terms } from "@/lib/loan/terms";
 
@@ -26,6 +27,37 @@ describe("months and EMI", () => {
     expect(monthsForEmi(loan, 50_000_00)).toBe(13);
     expect(monthsForEmi(loan, 10_00_000_00)).toBe(1);
     expect(monthsForEmi(loan, 6_000_00)).toBeNull();
+  });
+});
+
+describe("an EMI they chose", () => {
+  const loan: Terms = { ...base, style: "emi", instalments: 13, emi: 50_000_00 };
+  test("stays exactly as chosen, with a smaller last payment", () => {
+    const rows = previewPlan(loan);
+    expect(rows).toHaveLength(13);
+    expect(rows.slice(0, 12).every((r) => r.total === 50_000_00)).toBe(true);
+    expect(rows[12]!.total).toBeGreaterThan(0);
+    expect(rows[12]!.total).toBeLessThan(50_000_00);
+    expect(total(rows, (r) => r.principal)).toBe(loan.amount);
+  });
+  test("paying it on time closes the loan", () => {
+    const payments = previewPlan(loan).map((r) => pay(r.dueOn, r.total / 100));
+    expect(runLoan(loan, payments, [], "2027-06-01")).toMatchObject({ closed: true, credit: 0, balance: 0 });
+  });
+  test("the form works out the months and keeps the EMI", () => {
+    const form = new FormData();
+    const answers = {
+      amount: "6,00,000", givenOn: base.givenOn, firstDueOn: base.firstDueOn, yearlyRate: "12", style: "emi", choseEmi: "yes", emi: "50,000",
+      instalments: "", holidayMonths: "0", holidayInterest: "yes", prepayEffect: "shorten", prepayCharge: "0", graceDays: "30", compound: "yes", lateFee: "0", notes: "",
+    };
+    for (const [name, value] of Object.entries(answers)) form.set(name, value);
+    expect(readTermsForm(form)).toMatchObject({ ok: true, terms: loan });
+    form.set("emi", "6000");
+    expect(readTermsForm(form)).toMatchObject({ ok: false, error: expect.stringContaining("too small") });
+    form.set("choseEmi", "no");
+    form.set("instalments", "12");
+    const read = readTermsForm(form);
+    expect(read.ok && "emi" in read.terms).toBe(false);
   });
 });
 

@@ -74,12 +74,23 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
     await expect(emi).not.toHaveValue(twelveMonths);
     await emi.fill(twelveMonths);
     await expect(months).toHaveValue("12");
+    await emi.fill("50000");
     await emi.blur();
-    await expect(emi).toHaveValue(twelveMonths);
+    await expect(emi).toHaveValue("50000");
+    await expect(months).toHaveValue("13");
+    await expect(asha.getByText("then a last payment of")).toBeVisible();
+    await clean(asha, "02c-chosen-emi");
+    // Saved and opened again, a chosen EMI is still there.
+    await press(asha, "Save these terms");
+    await heading(asha, "Invite the borrower");
+    await expect(asha.getByText("₹50,000, and the last payment is whatever is left")).toBeVisible();
+    await asha.goto("/terms");
+    await expect(emi).toHaveValue("50,000");
+    await expect(months).toHaveValue("13");
     await style.selectOption("interest_only");
     await expect(emi).toBeHidden();
     await style.selectOption(chosen);
-    await press(asha, "Save these terms");
+    await press(asha, "Send these terms");
     await heading(asha, "Invite the borrower");
   });
 

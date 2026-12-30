@@ -1,5 +1,6 @@
-import { readMoney, readPercent, type Paise } from "./money";
-import type { Terms } from "./terms";
+import { readMoney, readPercent, showMoney, type Paise } from "./money";
+import { monthsForEmi, planEmi } from "./engine";
+import { termsSchema, type Terms } from "./terms";
 
 type Read = { ok: true; terms: Terms; forgive: Paise } | { ok: false; error: string };
 
@@ -12,7 +13,9 @@ export function readTermsForm(form: FormData, fixed?: { amount: Paise; givenOn: 
   const amount = fixed ? fixed.amount : readMoney(text("amount"));
   const givenOn = fixed ? fixed.givenOn : text("givenOn");
   const yearlyRate = readPercent(text("yearlyRate"));
-  const instalments = whole("instalments");
+  // The months follow from the EMI when they chose the EMI themselves.
+  const choseEmi = text("style") === "emi" && text("choseEmi") === "yes";
+  const instalments = choseEmi ? 1 : whole("instalments");
   const holidayMonths = whole("holidayMonths");
   const graceDays = whole("graceDays");
   const lateFee = readMoney(text("lateFee"));
@@ -30,14 +33,23 @@ export function readTermsForm(form: FormData, fixed?: { amount: Paise; givenOn: 
   if (prepayCharge === null) return problem("Enter the prepayment charge. Use 0 for none.");
   if (forgive === null) return problem("Enter the amount to forgive. Use 0 for none.");
 
-  return {
-    ok: true,
-    forgive,
-    terms: {
-      amount: amount - forgive, givenOn, firstDueOn: text("firstDueOn"), instalments, yearlyRate,
-      style: text("style") as Terms["style"], holidayMonths, holidayInterest: text("holidayInterest") !== "no",
-      prepayEffect: text("prepayEffect") as Terms["prepayEffect"], prepayCharge,
-      graceDays, compound: text("compound") !== "no", lateFee, notes: text("notes"),
-    },
+  const terms: Terms = {
+    amount: amount - forgive, givenOn, firstDueOn: text("firstDueOn"), instalments, yearlyRate,
+    style: text("style") as Terms["style"], holidayMonths, holidayInterest: text("holidayInterest") !== "no",
+    prepayEffect: text("prepayEffect") as Terms["prepayEffect"], prepayCharge,
+    graceDays, compound: text("compound") !== "no", lateFee, notes: text("notes"),
   };
+  if (!choseEmi || terms.amount <= 0) return { ok: true, forgive, terms };
+
+  const emi = readMoney(text("emi"));
+  if (!emi) return problem("Enter the monthly EMI, for example 10,000.");
+  const checked = termsSchema.safeParse(terms);
+  if (!checked.success) return problem(checked.error.issues[0]?.message ?? "Check the terms.");
+  const months = monthsForEmi(terms, emi);
+  if (months === null) {
+    const least = planEmi({ ...terms, instalments: 360 });
+    return problem(`That EMI is too small to repay the loan within 360 months. It must be at least ${showMoney(least)}.`);
+  }
+  // An EMI that covers the whole loan is just one payment.
+  return { ok: true, forgive, terms: months === 1 ? terms : { ...terms, instalments: months, emi } };
 }

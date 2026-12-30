@@ -12,6 +12,8 @@ export const termsSchema = z
     /** The first monthly date. Holiday months, if any, start from here. */
     firstDueOn: day,
     instalments: z.number().int().min(1, "The number of months must be at least 1.").max(360, "Use 360 months or fewer."),
+    /** The monthly payment they agreed, if they chose it themselves. The last payment is whatever is left. */
+    emi: z.number().int().min(1).optional(),
     /** Yearly rate in hundredths of a percent: 1200 is 12%. */
     yearlyRate: z.number().int().min(0).max(100_00, "The yearly interest rate can be up to 100%."),
     style: z.enum(["emi", "interest_only", "one_payment"]),
