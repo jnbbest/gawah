@@ -6,6 +6,10 @@ const config: NextConfig = {
   // PGlite is only used on a developer's computer, never on the live site.
   outputFileTracingExcludes: { "/*": ["./node_modules/@electric-sql/**", "./.data/**"] },
   outputFileTracingIncludes: { "/download/[format]": ["./assets/fonts/*.ttf"] },
+  // Browsers sometimes ask for this address before they have read which icon the page uses.
+  async rewrites() {
+    return [{ source: "/favicon.ico", destination: "/icon.svg" }];
+  },
   async headers() {
     return [
       {

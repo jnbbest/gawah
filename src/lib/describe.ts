@@ -1,6 +1,6 @@
 import type { HistoryEntry } from "./history";
 import { showDay } from "./loan/dates";
-import { showMoney } from "./loan/money";
+import { showMoney, showPercent } from "./loan/money";
 
 export const showTime = (at: Date): string =>
   `${new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(at)} IST`;
@@ -17,11 +17,15 @@ export function describe({ action, details }: Pick<HistoryEntry, "action" | "det
     case "account.recovered": return "set a new lender password with the setup code";
     case "invite.created": return `made an invite link for the borrower, valid for ${d.days} days`;
     case "reset.link_created": return `made a password reset link for ${d.for}, valid for ${d.hours} hours`;
-    case "loan.proposed": return `suggested terms for a ${showMoney(d.terms.amount)} loan${already(d.paid)}`;
+    case "loan.proposed": return `suggested terms for a ${showMoney(d.terms.amount)} loan${d.name ? ` called “${d.name}”` : ""}${already(d.paid)}`;
     case "loan.accepted": return `accepted the terms, and the ${showMoney(d.terms.amount)} loan started${already(d.paid)}`;
+    case "loan.dropped": return `${d.mine ? "withdrew" : "declined"} the suggested ${showMoney(d.amount)} loan before it started`;
     case "change.proposed":
+      if (d.convert) return `suggested turning the ${showMoney(d.carriedOver)} still owed into a loan at ${showPercent(d.terms.yearlyRate)} a year, with interest from the day both agree${d.forgive ? `, forgiving ${showMoney(d.forgive)}` : ""}`;
       return `suggested new terms for the ${showMoney(d.carriedOver)} still owed${d.forgive ? `, forgiving ${showMoney(d.forgive)}` : ""}`;
-    case "change.accepted": return `accepted the new terms, with ${showMoney(d.terms.amount)} left to pay${d.forgive ? ` after forgiving ${showMoney(d.forgive)}` : ""}`;
+    case "change.accepted":
+      if (d.convert) return `agreed to the conversion, so the ${showMoney(d.terms.amount)} left to pay has interest of ${showPercent(d.terms.yearlyRate)} a year from ${showDay(d.on)}${d.forgive ? `, after forgiving ${showMoney(d.forgive)}` : ""}`;
+      return `accepted the new terms, with ${showMoney(d.terms.amount)} left to pay${d.forgive ? ` after forgiving ${showMoney(d.forgive)}` : ""}`;
     case "change.declined": return "declined the suggested change of terms";
     case "change.withdrawn": return "withdrew the suggested change of terms";
     case "payment.marked":

@@ -6,8 +6,8 @@ import type { Db } from "@/db/client";
 import * as schema from "@/db/schema";
 import { bothPeople, createLender, signIn, signOut } from "@/lib/accounts";
 import { acceptInvite, cancelReset, createInvite, createReset, recoverLender, useReset } from "@/lib/links";
-import { acceptTerms, markPayment, openLoan, proposeTerms } from "@/lib/loan/actions";
-import { CODE, LENDER } from "./helpers";
+import { acceptTerms, dropTerms, markPayment, openLoans, proposeTerms } from "@/lib/loan/actions";
+import { CODE, LENDER, openLoan } from "./helpers";
 
 test("every action takes the history lock before it reads or writes anything else", async () => {
   // This database runs one action at a time, so a missing lock would not show up as a wrong result here.
@@ -34,14 +34,17 @@ test("every action takes the history lock before it reads or writes anything els
   };
   await run("set up", () => createLender(db, LENDER, ` ${CODE}\n`, "a"));
   const lender = (await bothPeople(db)).lender!;
-  await run("propose", () => proposeTerms(db, lender, terms, null, "2026-01-01"));
+  await run("propose", () => proposeTerms(db, lender, 1, terms, null, "2026-01-01"));
   const invite = await run("invite", () => createInvite(db, lender));
   await run("join", () => acceptInvite(db, token(invite), { name: "Ravi", password: "another long password" }));
   const borrower = (await bothPeople(db)).borrower!;
-  const { book } = await openLoan(db, "2026-01-01");
-  await run("accept", () => acceptTerms(db, borrower, book.proposal!.seq, "2026-01-01"));
-  await run("mark", () => markPayment(db, borrower, { amount: 100_00, paidOn: "2026-01-02", kind: "instalment", note: "" }, "2026-01-02"));
-  await run("late charges", () => openLoan(db, "2026-06-01"));
+  const { book } = await openLoan(db, 1, "2026-01-01");
+  await run("accept", () => acceptTerms(db, borrower, 1, book.proposal!.seq, "2026-01-01"));
+  await run("mark", () => markPayment(db, borrower, 1, { amount: 100_00, paidOn: "2026-01-02", kind: "instalment", note: "" }, "2026-01-02"));
+  await run("late charges", () => openLoans(db, "2026-06-01"));
+  await proposeTerms(db, lender, 2, terms, null, "2026-06-01");
+  const second = (await openLoan(db, 2, "2026-06-01")).book.proposal!.seq;
+  await run("drop", () => dropTerms(db, lender, 2, second, "2026-06-01"));
   await run("reset link", () => createReset(db, lender));
   await run("cancel reset", () => cancelReset(db, borrower));
   const reset = await createReset(db, lender);

@@ -28,7 +28,7 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
   const problems: string[] = [];
   for (const page of [asha, ravi]) {
     page.on("pageerror", (e) => problems.push(String(e)));
-    page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+    page.on("console", (m) => m.type() === "error" && problems.push(`${m.text()} ${m.location().url} on ${page.url()}`));
   }
 
   await test.step("the lender sets up the copy", async () => {
@@ -123,7 +123,7 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
     await expect(asha.getByText("₹50,000, and the last payment is whatever is left")).toBeVisible();
     await expect(asha.getByText("₹50,000 in 1 payment.")).toBeVisible();
     await clean(asha, "02e-past-saved");
-    await asha.goto("/terms");
+    await asha.goto("/loan/1/terms");
     await expect(paidCount).toHaveValue("1");
     await expect(asha.getByLabel("Date instalment 1 was paid")).toHaveValue(addDays(today, -38));
     await paidCount.fill("0");
@@ -211,7 +211,7 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
       await pdf.saveAs(".e2e/history.pdf");
       const [json] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download data" }).click()]);
       const data = JSON.parse(await readFile(await json.path(), "utf8"));
-      expect(data.payments[0]).toMatchObject({ amount: 6_000_00, status: "confirmed" });
+      expect(data.loans[0].payments[0]).toMatchObject({ amount: 6_000_00, status: "confirmed" });
       expect(JSON.stringify(data)).not.toMatch(/argon2|password_?hash/i);
       await page.reload();
       await expect(page.getByRole("heading", { name: "Your copy" })).toBeVisible();
@@ -251,7 +251,7 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
   });
 
   await test.step("they agree new terms that forgive part of the loan", async () => {
-    await asha.goto("/change");
+    await asha.goto("/loan/1/change");
     await asha.getByLabel("Forgive part of it").fill("6000");
     await asha.getByLabel("Yearly interest").fill("0");
     await asha.getByRole("textbox", { name: "Number of months" }).fill("6");
@@ -277,12 +277,70 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
     await heading(asha, "This loan is fully paid");
     await clean(asha, "12-closed");
   });
+
+  await test.step("a second loan, without interest for 10 days, is never paid back", async () => {
+    await asha.getByRole("link", { name: "Add another loan" }).click();
+    await heading(asha, "Write another loan");
+    await asha.getByLabel("Loan name").fill("Help for the shop");
+    await asha.getByLabel("Loan amount").fill("40,000");
+    await asha.getByLabel("Date the money is given").fill(addDays(today, -180));
+    await asha.getByLabel("How it is repaid").selectOption("one_payment");
+    await asha.getByRole("textbox", { name: "Number of months" }).fill("1");
+    await asha.getByLabel("Date to pay it back").fill(addDays(today, -170));
+    await expect(asha.getByText("One payment of", { exact: false })).toBeVisible();
+    await clean(asha, "15-second-loan");
+    await press(asha, "Save these terms");
+    await heading(asha, "Waiting for Ravi");
+    await ravi.goto("/");
+    await heading(ravi, "Your loans");
+    await expect(ravi.getByText("Needs your answer")).toBeVisible();
+    await ravi.getByRole("link", { name: "Help for the shop" }).click();
+    await heading(ravi, "Asha suggested these terms");
+    await ravi.getByRole("checkbox").check();
+    await press(ravi, "Accept and start the loan");
+    await heading(ravi, "You owe ₹40,000");
+    await clean(ravi, "16-second-late");
+  });
+
+  await test.step("they turn it into a loan with 12% interest from today", async () => {
+    await asha.goto("/loan/2");
+    await asha.getByRole("link", { name: "turn it into a loan with interest" }).click();
+    await heading(asha, "Turn it into a loan with interest");
+    await expect(asha.getByLabel("Yearly interest")).toHaveValue("12");
+    await clean(asha, "17-convert");
+    await press(asha, "Suggest this loan");
+    await expect(asha.getByRole("heading", { name: "You suggested a loan with interest" })).toBeVisible();
+    await ravi.goto("/loan/2");
+    await clean(ravi, "18-convert-request");
+    await press(ravi, "Accept and start interest today");
+    await expect(ravi.getByText(`Next, on ${showDay(addMonths(today, 1))}`)).toBeVisible();
+    await expect(ravi.getByText("₹3,553.95", { exact: true }).first()).toBeVisible();
+    await clean(ravi, "19-converted");
+  });
+
+  await test.step("a third loan is declined, and the front page lists the rest", async () => {
+    await asha.goto("/loan/3/terms");
+    await asha.getByLabel("Loan amount").fill("5000");
+    await press(asha, "Save these terms");
+    await heading(asha, "Waiting for Ravi");
+    await ravi.goto("/");
+    await heading(ravi, "You owe ₹40,000");
+    await clean(ravi, "20-all-loans");
+    await ravi.getByRole("link", { name: "Loan 3" }).click();
+    await ravi.getByText("Decline this loan").click();
+    await press(ravi, "Decline it");
+    await expect(ravi.getByRole("link", { name: "Loan 3" })).toHaveCount(0);
+    await expect(ravi.getByRole("heading", { name: "Fully paid" })).toBeVisible();
+    const [pdf] = await Promise.all([ravi.waitForEvent("download"), ravi.getByRole("link", { name: "Download PDF" }).click()]);
+    await pdf.saveAs(".e2e/several.pdf");
+  });
   // Next.js reports nothing else; expected refusals are shown on the page, not as errors.
   expect(problems).toEqual([]);
 });
 
 test("strangers see nothing", async ({ page, request }) => {
-  for (const path of ["/", "/terms", "/change"]) {
+  expect((await request.get("/favicon.ico")).headers()["content-type"]).toContain("image/svg+xml");
+  for (const path of ["/", "/loan/1", "/loan/1/terms", "/loan/1/change", "/loan/1/convert"]) {
     await page.goto(path);
     expect(new URL(page.url()).pathname).toBe("/sign-in");
   }

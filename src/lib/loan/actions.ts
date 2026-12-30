@@ -3,8 +3,8 @@ import { z } from "zod";
 import type { Db } from "@/db/client";
 import { bothPeople, type Person } from "../accounts";
 import { lockHistory, readHistory, record, RULES, type Details, type HistoryEntry } from "../history";
-import { openBook, positionOn, type Book } from "./book";
-import { daysBetween, isDay, showDay, todayInIndia, type Day } from "./dates";
+import { newBook, openBooks, positionOn, termsIfAccepted, type Book } from "./book";
+import { addMonths, daysBetween, isDay, showDay, todayInIndia, type Day } from "./dates";
 import { amountCarriedOver, couldClose, mostToPay } from "./engine";
 import { showMoney } from "./money";
 import { checkPast } from "./past";
@@ -13,7 +13,7 @@ import { newLoanProblem, termsSchema, type Terms } from "./terms";
 /** `ask` is a statement the person can tick to go ahead anyway. */
 export type Outcome = { ok: true } | { ok: false; error: string; ask?: string };
 type Entry = { action: string; details?: Details };
-type Situation = { book: Book; today: Day; person: Person; borrowerJoined: boolean };
+type Situation = { book: Book; books: Book[]; today: Day; person: Person; borrowerJoined: boolean };
 
 const no = (error: string): Outcome => ({ ok: false, error });
 const firstProblem = (error: z.ZodError) => error.issues[0]?.message ?? "Please check the form.";
@@ -36,38 +36,45 @@ function missingRules(book: Book, on: Day): Details | null {
 /** Call only while holding the history lock. */
 async function applyRules(tx: Db, today: Day): Promise<HistoryEntry[]> {
   const entries = await readHistory(tx);
-  const book = openBook(entries);
-  const missing = missingRules(book, workingDay(book, today));
-  if (!missing) return entries;
-  await record(tx, RULES, "rules.applied", missing);
-  return readHistory(tx);
+  let wrote = false;
+  for (const book of openBooks(entries)) {
+    const missing = missingRules(book, workingDay(book, today));
+    if (!missing) continue;
+    await record(tx, RULES, "rules.applied", { ...missing, loan: book.number });
+    wrote = true;
+  }
+  return wrote ? readHistory(tx) : entries;
 }
 
 /** Reads everything for a page, first writing down any automatic charge that is now due. */
-export async function openLoan(db: Db, today = todayInIndia()): Promise<{ entries: HistoryEntry[]; book: Book }> {
+export async function openLoans(db: Db, today = todayInIndia()): Promise<{ entries: HistoryEntry[]; books: Book[] }> {
   let entries = await readHistory(db);
-  const book = openBook(entries);
-  if (missingRules(book, workingDay(book, today))) {
+  const books = openBooks(entries);
+  if (books.some((book) => missingRules(book, workingDay(book, today)))) {
     entries = await db.transaction(async (tx) => {
       await lockHistory(tx);
       return applyRules(tx, today);
     });
+    return { entries, books: openBooks(entries) };
   }
-  return { entries, book: openBook(entries) };
+  return { entries, books };
 }
 
 /** Decides and writes under one lock, so nobody can act on a page that is out of date. */
-async function act(db: Db, person: Person, asked: Day | undefined, decide: (now: Situation) => Outcome | Entry): Promise<Outcome> {
+async function act(db: Db, person: Person, loan: number, asked: Day | undefined, decide: (now: Situation) => Outcome | Entry): Promise<Outcome> {
   return db.transaction(async (tx) => {
     await lockHistory(tx);
     // Read after waiting for the lock, because the day may have changed meanwhile.
     const date = asked ?? todayInIndia();
-    const book = openBook(await applyRules(tx, date));
+    const books = openBooks(await applyRules(tx, date));
+    // The next free number is a loan that is about to be written.
+    const book = books.find((b) => b.number === loan) ?? (loan === books.length + 1 ? newBook(loan) : null);
+    if (!book) return no("That loan was not found.");
     const today = workingDay(book, date);
     const borrowerJoined = Boolean((await bothPeople(tx)).borrower);
-    const decision = decide({ book, today, person, borrowerJoined });
+    const decision = decide({ book, books, today, person, borrowerJoined });
     if ("ok" in decision) return decision;
-    await record(tx, person, decision.action, decision.details);
+    await record(tx, person, decision.action, { ...decision.details, loan });
     await applyRules(tx, today);
     return { ok: true };
   });
@@ -75,23 +82,38 @@ async function act(db: Db, person: Person, asked: Day | undefined, decide: (now:
 
 const CHANGED = "This was changed in the meantime. Please look at the latest version.";
 
-export async function proposeTerms(db: Db, person: Person, input: Terms, seen: number | null, date?: Day, past: unknown = []): Promise<Outcome> {
+export const MAX_NAME = 60;
+
+export async function proposeTerms(
+  db: Db, person: Person, loan: number, input: Terms, seen: number | null, date?: Day, past: unknown = [], name = "",
+): Promise<Outcome> {
+  const called = name.replaceAll("\0", "").replace(/\s+/g, " ").trim();
+  if (called.length > MAX_NAME) return no(`Keep the loan name under ${MAX_NAME} characters.`);
   const parsed = termsSchema.safeParse(input);
   if (!parsed.success) return no(firstProblem(parsed.error));
-  return act(db, person, date, ({ book, today }) => {
+  return act(db, person, loan, date, ({ book, books, today }) => {
     const limit = newLoanProblem(parsed.data, today);
     if (limit) return no(limit);
     if (book.loan) return no("The loan has already started. Suggest a change of terms instead.");
     if (!book.proposal && person.role !== "lender") return no("The lender writes the first terms.");
     if ((book.proposal?.seq ?? null) !== seen) return no(CHANGED);
+    if (!book.proposal && books.includes(book)) return no("This loan was cancelled before it started. Write a new one instead.");
     const checked = checkPast(parsed.data, past, today);
     if (!checked.ok) return checked;
-    return { action: "loan.proposed", details: { terms: parsed.data, paid: checked.paid } };
+    return { action: "loan.proposed", details: { ...(called ? { name: called } : {}), terms: parsed.data, paid: checked.paid } };
   });
 }
 
-export async function acceptTerms(db: Db, person: Person, proposal: number, date?: Day): Promise<Outcome> {
-  return act(db, person, date, ({ book, borrowerJoined }) => {
+/** Either person can call off a loan that has not started: one withdraws it, the other declines it. */
+export async function dropTerms(db: Db, person: Person, loan: number, proposal: number, date?: Day): Promise<Outcome> {
+  return act(db, person, loan, date, ({ book }) => {
+    if (book.proposal?.seq !== proposal) return no(CHANGED);
+    return { action: "loan.dropped", details: { proposal, amount: book.proposal.terms.amount, mine: book.proposal.byId === person.id } };
+  });
+}
+
+export async function acceptTerms(db: Db, person: Person, loan: number, proposal: number, date?: Day): Promise<Outcome> {
+  return act(db, person, loan, date, ({ book, borrowerJoined }) => {
     if (book.proposal?.seq !== proposal) return no(CHANGED);
     if (book.proposal.byId === person.id) return no("The other person needs to accept these terms.");
     if (!borrowerJoined) return no("The borrower has not joined yet.");
@@ -110,11 +132,11 @@ const paymentInput = z.object({
 export const looksLikeSame = (a: { amount: number; paidOn: Day }, b: { amount: number; paidOn: Day }): boolean =>
   a.amount === b.amount && Math.abs(daysBetween(a.paidOn, b.paidOn)) <= 5;
 
-export async function markPayment(db: Db, person: Person, input: z.input<typeof paymentInput>, date?: Day, sure = false): Promise<Outcome> {
+export async function markPayment(db: Db, person: Person, loan: number, input: z.input<typeof paymentInput>, date?: Day, sure = false): Promise<Outcome> {
   const parsed = paymentInput.safeParse(input);
   if (!parsed.success) return no(firstProblem(parsed.error));
   const { amount, paidOn, kind } = parsed.data;
-  return act(db, person, date, ({ book, today }) => {
+  return act(db, person, loan, date, ({ book, books, today }) => {
     const position = positionOn(book, today);
     if (!book.loan || !position) return no("The loan has not started yet.");
     if (position.closed) return no("This loan is fully paid.");
@@ -131,11 +153,14 @@ export async function markPayment(db: Db, person: Person, input: z.input<typeof 
         : `That is more than the ${showMoney(most)} still to be paid in all instalments.`);
     }
     if (!sure) {
-      const same = book.payments.find((p) => (p.status === "waiting" || p.status === "confirmed") && looksLikeSame(p, parsed.data));
+      const like = (b: Book) => b.payments.find((p) => (p.status === "waiting" || p.status === "confirmed") && looksLikeSame(p, parsed.data));
+      // The same money could also have been marked on another loan by mistake.
+      const where = like(book) ? book : books.find(like);
+      const same = where && like(where);
       if (same) {
         return {
           ok: false,
-          error: `A ${showMoney(same.amount)} payment dated ${showDay(same.paidOn)} is already recorded, marked by ${same.byName}.`,
+          error: `A ${showMoney(same.amount)} payment dated ${showDay(same.paidOn)} is already recorded${where === book ? "" : ` on ${where.name}`}, marked by ${same.byName}.`,
           ask: "This is a different payment, not the same one again.",
         };
       }
@@ -153,9 +178,9 @@ export async function markPayment(db: Db, person: Person, input: z.input<typeof 
 
 type Answer = "confirm" | "reject" | "withdraw" | "ask_cancel" | "agree_cancel" | "refuse_cancel";
 
-export async function answerPayment(db: Db, person: Person, seq: number, answer: Answer, reason = "", date?: Day): Promise<Outcome> {
+export async function answerPayment(db: Db, person: Person, loan: number, seq: number, answer: Answer, reason = "", date?: Day): Promise<Outcome> {
   const why = reason.trim().slice(0, 300);
-  return act(db, person, date, ({ book, today }) => {
+  return act(db, person, loan, date, ({ book, today }) => {
     const payment = book.payments.find((p) => p.seq === seq);
     if (!payment) return no("That payment was not found.");
     const mine = payment.byId === person.id;
@@ -188,9 +213,20 @@ export async function answerPayment(db: Db, person: Person, seq: number, answer:
 /** New terms start today, or on the day the money is given if that is still ahead. */
 export const startsOn = (today: Day, terms: Terms): Day => (terms.givenOn > today ? terms.givenOn : today);
 
-/** New terms replace the unpaid amount from today. The amount itself is worked out, never typed in. */
-export async function proposeChange(db: Db, person: Person, input: Omit<Terms, "amount" | "givenOn">, forgive: number, date?: Day): Promise<Outcome> {
-  return act(db, person, date, ({ book, today }) => {
+/** Only a running loan without interest can be turned into one with interest. Others can change their terms. */
+export const canConvert = (book: Book, today: Day): boolean => {
+  const position = positionOn(book, today);
+  return Boolean(position && !position.closed && !book.changeProposal && position.terms.yearlyRate === 0 && position.terms.givenOn <= today);
+};
+
+/**
+ * New terms replace the unpaid amount from today. The amount itself is worked out, never typed in.
+ * With `convert`, an interest-free loan gets interest, and its dates are set on the day the other person accepts.
+ */
+export async function proposeChange(
+  db: Db, person: Person, loan: number, input: Omit<Terms, "amount" | "givenOn">, forgive: number, date?: Day, convert = false,
+): Promise<Outcome> {
+  return act(db, person, loan, date, ({ book, today }) => {
     const position = positionOn(book, today);
     if (!position) return no("The loan has not started yet.");
     if (position.closed) return no("This loan is fully paid.");
@@ -199,14 +235,22 @@ export async function proposeChange(db: Db, person: Person, input: Omit<Terms, "
     const carriedOver = amountCarriedOver(position);
     if (!Number.isInteger(forgive) || forgive < 0 || forgive > carriedOver) return no(`You can forgive up to ${showMoney(carriedOver)}.`);
     // A fully forgiven loan has no amount left, so check the other terms against the old amount.
-    const parsed = termsSchema.safeParse({ ...input, amount: Math.max(100_00, carriedOver - forgive), givenOn: startsOn(today, position.terms) });
+    if (convert) {
+      if (!canConvert(book, today)) return no("Only a loan without interest can be converted. Suggest a change of terms instead.");
+      if (!(input.yearlyRate > 0)) return no("Enter the yearly interest rate for the new loan, for example 12.");
+      if (forgive === carriedOver) return no("Leave some of the loan to convert.");
+    }
+    const parsed = termsSchema.safeParse({
+      ...input, ...(convert ? { firstDueOn: addMonths(today, 1) } : {}),
+      amount: Math.max(100_00, carriedOver - forgive), givenOn: startsOn(today, position.terms),
+    });
     if (!parsed.success) return no(firstProblem(parsed.error));
-    return { action: "change.proposed", details: { terms: { ...parsed.data, amount: carriedOver - forgive }, forgive, carriedOver } };
+    return { action: "change.proposed", details: { terms: { ...parsed.data, amount: carriedOver - forgive }, forgive, carriedOver, ...(convert ? { convert } : {}) } };
   });
 }
 
-export async function answerChange(db: Db, person: Person, seq: number, answer: "accept" | "decline" | "withdraw", date?: Day): Promise<Outcome> {
-  return act(db, person, date, ({ book, today }): Outcome | Entry => {
+export async function answerChange(db: Db, person: Person, loan: number, seq: number, answer: "accept" | "decline" | "withdraw", date?: Day): Promise<Outcome> {
+  return act(db, person, loan, date, ({ book, today }): Outcome | Entry => {
     const change = book.changeProposal;
     if (change?.seq !== seq) return no(CHANGED);
     const mine = change.byId === person.id;
@@ -215,9 +259,10 @@ export async function answerChange(db: Db, person: Person, seq: number, answer: 
     if (answer === "decline") return { action: "change.declined", details: { proposal: seq } };
     // Both people must be agreeing to the same amount, so stop if a month or a charge came in between.
     const position = positionOn(book, today);
-    if (!position || amountCarriedOver(position) !== change.carriedOver || change.terms.firstDueOn <= today) {
+    const terms = termsIfAccepted(change, today);
+    if (!position || amountCarriedOver(position) !== change.carriedOver || terms.firstDueOn <= today) {
       return no("The balance or dates have moved on since this was suggested. Decline it, then suggest it again.");
     }
-    return { action: "change.accepted", details: { proposal: seq, on: today, terms: { ...change.terms, givenOn: startsOn(today, position.terms) }, forgive: change.forgive } };
+    return { action: "change.accepted", details: { proposal: seq, on: today, terms: { ...terms, givenOn: startsOn(today, position.terms) }, forgive: change.forgive, ...(change.convert ? { convert: true } : {}) } };
   });
 }

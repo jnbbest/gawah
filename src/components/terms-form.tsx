@@ -28,14 +28,19 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 export function TermsForm(props: {
   action: FormAction;
   button: string;
+  loan: number;
+  /** For the first terms: what they call this loan. */
+  name?: string;
   start: Terms;
   /** Changes when someone else saves newer terms, so old edits cannot overwrite them. */
   seen: number | null;
   fixed?: { amount: number; givenOn: string };
+  /** Turns an interest-free loan into one with interest. Its dates follow from the day both agree. */
+  convert?: boolean;
   /** For the first terms: payments made before the loan was written down. */
   past?: { today: Day; paid: PastPayment[] };
 }) {
-  const { start, fixed } = props;
+  const { start, fixed, convert } = props;
   const [result, setResult] = useState(() => ({
     terms: termsSchema.safeParse(start).success ? (start as Terms | null) : null,
     problem: "Enter the loan amount to see the repayment plan.",
@@ -71,10 +76,18 @@ export function TermsForm(props: {
     const parsed = termsSchema.safeParse(read.terms);
     return parsed.success ? show(parsed.data) : show(null, parsed.error.issues[0]?.message);
   };
+  const onePayment = style === "one_payment" && months.trim() === "1";
   const rows = result.terms ? previewPlan(result.terms) : [];
 
   return (
     <ActionForm action={props.action} button={props.button} onEdit={check}>
+      <input type="hidden" name="loan" value={props.loan} />
+      {convert && <input type="hidden" name="convert" value="yes" />}
+      {props.name !== undefined && (
+        <Field label="Loan name (optional)" hint="For example, Car loan. It helps when you have more than one.">
+          <input className="field" name="name" maxLength={60} defaultValue={props.name} />
+        </Field>
+      )}
       <input type="hidden" name="seen" value={props.seen ?? ""} />
       <input type="hidden" name="choseEmi" value={choseEmi ? "yes" : "no"} />
       {fixed ? (
@@ -91,7 +104,7 @@ export function TermsForm(props: {
           </Field>
         </>
       )}
-      <Field label="Yearly interest (%)" hint="0 for none.">
+      <Field label="Yearly interest (%)" hint={convert ? "12% a year is 1% a month." : "0 for none."}>
         <input className="field" name="yearlyRate" inputMode="decimal" defaultValue={plain(start.yearlyRate)} required />
       </Field>
       <Field label="How it is repaid">
@@ -116,9 +129,19 @@ export function TermsForm(props: {
           <p className="mt-1 text-sm text-muted">Fill in either one and the other is worked out. If you choose the EMI, the last payment is whatever is left.</p>
         )}
       </div>
-      <Field label="First monthly date" hint={`Within 45 days of ${fixed ? showDay(fixed.givenOn) : "giving the money"}. Later dates follow each month.`}>
-        <input className="field" name="firstDueOn" type="date" defaultValue={start.firstDueOn} required />
-      </Field>
+      {convert ? (
+        <p className="rounded-lg border border-line px-4 py-3">
+          <input type="hidden" name="firstDueOn" value={start.firstDueOn} />
+          <strong className="font-medium">Interest starts on the day you both agree.</strong> The first payment is one month after that. The dates below are for agreeing today.
+        </p>
+      ) : (
+        <Field
+          label={onePayment ? "Date to pay it back" : "First monthly date"}
+          hint={`Within 45 days of ${fixed ? showDay(fixed.givenOn) : "giving the money"}.${onePayment ? " For a later date, use more months." : " Later dates follow each month."}`}
+        >
+          <input className="field" name="firstDueOn" type="date" defaultValue={start.firstDueOn} required />
+        </Field>
+      )}
 
       <details className="rounded-lg border border-line px-4 py-3">
         <summary className="cursor-pointer font-medium">Missed payments, paying early and more</summary>

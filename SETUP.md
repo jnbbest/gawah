@@ -8,7 +8,7 @@ Before you start:
 
 - Read the [rules and limits](#before-you-lend), especially if you charge interest.
 - Vercel's free plan is only for personal, non-commercial use. A loan between friends or family is personal. Lending as a business is not.
-- One copy holds one loan between two people. For another loan, set up another copy.
+- One copy is for two people, one lender and one borrower, with as many loans between them as you like. To lend to someone else, set up another copy.
 
 ## 1. Copy the code to your GitHub account
 

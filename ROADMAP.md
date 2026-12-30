@@ -9,7 +9,7 @@ Gawah is an open-source record of a loan between two people who know each other.
 
 ---
 
-## Phase 1: one loan, two people, hosted by them
+## Phase 1: two people and their loans, hosted by them
 
 Each stage ends with something that works and can be checked.
 
@@ -70,6 +70,11 @@ Each stage ends with something that works and can be checked.
 
 **Done when:** it is live and every link works. Built last.
 
+### Stage 1.7: Several loans
+- [x] Any number of loans between the same two people, each with its own terms and payments, and a front page with the total
+- [x] Withdraw or decline a loan before it starts
+- [x] Turn an interest-free loan into one with interest, from the day both agree
+
 ---
 
 ## Phase 2: easier to live with (suggested)
@@ -82,12 +87,12 @@ Each stage ends with something that works and can be checked.
 
 **Decide first:** which of these the Phase 1 users asked for.
 
-## Phase 3: more than one loan (suggested)
-- Several loans in one copy, with different people
+## Phase 3: more than two people (suggested)
+- Loans with different people in one copy
 - Borrowing and lending from the same account
 - A human witness who can view a loan and co-sign the agreement
 - One loan shared by several lenders, or a family group
-- Summary of everything owed and due
+- Summary of everything owed and due across people
 
 **Decide first:** who may see what. Phase 1 assumes only two people, so access rules need a redesign and a fresh security review.
 

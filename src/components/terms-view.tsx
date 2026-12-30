@@ -7,16 +7,18 @@ const months = (n: number) => `${n} ${n === 1 ? "month" : "months"}`;
 
 export function termRows(terms: Terms): [string, string][] {
   const interestBearing = terms.yearlyRate > 0;
+  // One payment has a single date, which need not be a whole month away.
+  const single = terms.instalments === 1 && terms.holidayMonths === 0;
   return [
     ["Loan amount", showMoney(terms.amount)],
     ["Money given on", showDay(terms.givenOn)],
     ["Interest", interestBearing ? `${showPercent(terms.yearlyRate)} a year, counted monthly on what is still owed` : "None"],
-    ["Repayment", STYLE_NAMES[terms.style]],
-    ["Length", `${months(terms.instalments)}${terms.holidayMonths ? ` after ${months(terms.holidayMonths)} of holiday` : ""}`],
+    ["Repayment", single ? "One payment" : STYLE_NAMES[terms.style]],
+    ...(single ? [] : [["Length", `${months(terms.instalments)}${terms.holidayMonths ? ` after ${months(terms.holidayMonths)} of holiday` : ""}`] as [string, string]]),
     ...(terms.style === "emi" && terms.emi
       ? [["Monthly EMI", `${showMoney(terms.emi)}, and the last payment is whatever is left`] as [string, string]]
       : []),
-    ["First monthly date", showDay(terms.firstDueOn)],
+    [single ? "To be paid back on" : "First monthly date", showDay(terms.firstDueOn)],
     ...(terms.holidayMonths && interestBearing
       ? [["Holiday interest", terms.holidayInterest ? "Joins the loan each month" : "None"] as [string, string]]
       : []),

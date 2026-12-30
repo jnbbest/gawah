@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { getDb } from "@/db/client";
 import { createLender, signIn, signOut, type Person, type Result } from "@/lib/accounts";
 import { acceptInvite, cancelReset, createInvite, createReset, recoverLender, useReset, type LinkResult } from "@/lib/links";
-import { acceptTerms, answerChange, answerPayment, markPayment, openLoan, proposeChange, proposeTerms, startsOn, type Outcome } from "@/lib/loan/actions";
+import { acceptTerms, answerChange, answerPayment, dropTerms, markPayment, openLoans, proposeChange, proposeTerms, startsOn, type Outcome } from "@/lib/loan/actions";
 import { positionOn } from "@/lib/loan/book";
 import { todayInIndia } from "@/lib/loan/dates";
 import { amountCarriedOver } from "@/lib/loan/engine";
@@ -24,6 +24,10 @@ const text = (form: FormData, key: string) => {
 };
 // Payments listed when the loan started have numbers such as 7.012.
 const entryNumber = (form: FormData, key: string) => (/^\d{1,9}(\.\d{1,3})?$/.test(text(form, key)) ? Number(text(form, key)) : -1);
+
+const loanNumber = (form: FormData) => (/^\d{1,6}$/.test(text(form, "loan")) ? Number(text(form, "loan")) : -1);
+/** The page of the loan the form was about. It leads to the front page if there is only one loan. */
+const loanPage = (form: FormData) => (loanNumber(form) > 0 ? `/loan/${loanNumber(form)}` : "/");
 
 /** For actions that end with the person signed in. */
 async function enter(run: () => Promise<Result>): Promise<FormState> {
@@ -124,18 +128,22 @@ export async function proposeTermsAction(_: FormState, form: FormData): Promise<
   const seen = text(form, "seen") === "" ? null : entryNumber(form, "seen");
   // An older loan must say what was paid, even if that is nothing. Silence would wipe the list.
   const paid = read.terms.givenOn < todayInIndia() ? readPast(text(form, "paid")) : [];
-  return change(async (person) => proposeTerms(await getDb(), person, read.terms, seen, undefined, paid));
+  return change(async (person) => proposeTerms(await getDb(), person, loanNumber(form), read.terms, seen, undefined, paid, text(form, "name")), loanPage(form));
 }
 
 export async function acceptTermsAction(_: FormState, form: FormData): Promise<FormState> {
-  return change(async (person) => acceptTerms(await getDb(), person, entryNumber(form, "proposal")));
+  return change(async (person) => acceptTerms(await getDb(), person, loanNumber(form), entryNumber(form, "proposal")), loanPage(form));
+}
+
+export async function dropTermsAction(_: FormState, form: FormData): Promise<FormState> {
+  return change(async (person) => dropTerms(await getDb(), person, loanNumber(form), entryNumber(form, "proposal")));
 }
 
 export async function markPaymentAction(_: FormState, form: FormData): Promise<FormState> {
   const amount = readMoney(text(form, "amount"));
   if (amount === null) return { error: "Enter the amount, for example 5000." };
   const kind = text(form, "kind") === "prepayment" ? "prepayment" : "instalment";
-  return change(async (person) => markPayment(await getDb(), person, { amount, kind, paidOn: text(form, "paidOn"), note: text(form, "note") }, undefined, text(form, "sure") === "on"));
+  return change(async (person) => markPayment(await getDb(), person, loanNumber(form), { amount, kind, paidOn: text(form, "paidOn"), note: text(form, "note") }, undefined, text(form, "sure") === "on"), loanPage(form));
 }
 
 const ANSWERS = ["confirm", "reject", "withdraw", "ask_cancel", "agree_cancel", "refuse_cancel"] as const;
@@ -143,23 +151,24 @@ const ANSWERS = ["confirm", "reject", "withdraw", "ask_cancel", "agree_cancel", 
 export async function answerPaymentAction(_: FormState, form: FormData): Promise<FormState> {
   const answer = ANSWERS.find((a) => a === text(form, "answer"));
   if (!answer) return { error: "Please choose an answer." };
-  return change(async (person) => answerPayment(await getDb(), person, entryNumber(form, "payment"), answer, text(form, "reason")));
+  return change(async (person) => answerPayment(await getDb(), person, loanNumber(form), entryNumber(form, "payment"), answer, text(form, "reason")), loanPage(form));
 }
 
 export async function proposeChangeAction(_: FormState, form: FormData): Promise<FormState> {
   return change(async (person) => {
     const db = await getDb();
     const today = todayInIndia();
-    const position = positionOn((await openLoan(db, today)).book, today);
+    const book = (await openLoans(db, today)).books.find((b) => b.number === loanNumber(form));
+    const position = book && positionOn(book, today);
     if (!position) return { ok: false, error: "The loan has not started yet." };
     const read = readTermsForm(form, { amount: amountCarriedOver(position), givenOn: startsOn(today, position.terms) });
     if (!read.ok) return read;
-    return proposeChange(db, person, read.terms, read.forgive, today);
-  });
+    return proposeChange(db, person, loanNumber(form), read.terms, read.forgive, today, text(form, "convert") === "yes");
+  }, loanPage(form));
 }
 
 export async function answerChangeAction(_: FormState, form: FormData): Promise<FormState> {
   const answer = (["accept", "decline", "withdraw"] as const).find((a) => a === text(form, "answer"));
   if (!answer) return { error: "Please choose an answer." };
-  return change(async (person) => answerChange(await getDb(), person, entryNumber(form, "proposal"), answer));
+  return change(async (person) => answerChange(await getDb(), person, loanNumber(form), entryNumber(form, "proposal"), answer), loanPage(form));
 }

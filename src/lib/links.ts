@@ -6,7 +6,7 @@ import { attempts, links, people, sessions } from "@/db/schema";
 import { bothPeople, isSetupCode, newAccount, sha256, startSession, TOO_MANY, type Person, type Result, type Role } from "./accounts";
 import { allowAttempt, clearAttempts } from "./attempts";
 import { lockHistory, readHistory, record } from "./history";
-import { openBook } from "./loan/book";
+import { openBooks } from "./loan/book";
 
 export const INVITE_DAYS = 7;
 export const RESET_HOURS = 24;
@@ -49,7 +49,7 @@ export async function createInvite(db: Db, by: Person): Promise<LinkResult> {
   return db.transaction(async (tx) => {
     await lockHistory(tx);
     if ((await bothPeople(tx)).borrower) return { ok: false, error: "The borrower has already joined." };
-    if (!openBook(await readHistory(tx)).proposal) return { ok: false, error: "Write the loan terms first." };
+    if (!openBooks(await readHistory(tx)).some((book) => book.proposal)) return { ok: false, error: "Write the loan terms first." };
     const token = await newLink(tx, "invite", "borrower", by, INVITE_DAYS * 24);
     await record(tx, by, "invite.created", { days: INVITE_DAYS });
     return { ok: true, token };

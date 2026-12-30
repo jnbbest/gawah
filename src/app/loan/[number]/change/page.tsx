@@ -3,23 +3,24 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { TermsForm } from "@/components/terms-form";
 import { getDb } from "@/db/client";
-import { openLoan, startsOn } from "@/lib/loan/actions";
+import { openLoans, startsOn } from "@/lib/loan/actions";
 import { positionOn } from "@/lib/loan/book";
 import { addMonths, todayInIndia } from "@/lib/loan/dates";
 import { amountCarriedOver, monthsForEmi } from "@/lib/loan/engine";
 import { showMoney } from "@/lib/loan/money";
 import type { Terms } from "@/lib/loan/terms";
 import { requirePerson } from "@/lib/request";
-import { proposeChangeAction } from "../actions";
+import { proposeChangeAction } from "@/app/actions";
 
 export const metadata: Metadata = { title: "Change the terms" };
 
-export default async function ChangePage() {
+export default async function ChangePage({ params }: { params: Promise<{ number: string }> }) {
   await requirePerson();
+  const number = Number((await params).number);
   const today = todayInIndia();
-  const { book } = await openLoan(await getDb(), today);
-  const position = positionOn(book, today);
-  if (!position || position.closed || book.changeProposal) redirect("/");
+  const book = (await openLoans(await getDb(), today)).books.find((b) => b.number === number);
+  const position = book && positionOn(book, today);
+  if (!position || position.closed || book.changeProposal) redirect(`/loan/${number}`);
 
   const amount = amountCarriedOver(position);
   const givenOn = startsOn(today, position.terms);
@@ -33,7 +34,7 @@ export default async function ChangePage() {
   if (months && months > 1) Object.assign(start, { emi, instalments: months });
   return (
     <>
-      <Link className="text-link" href="/">Back</Link>
+      <Link className="text-link" href={`/loan/${number}`}>Back</Link>
       <h1 className="mt-4">Change the terms</h1>
       <p className="mt-2 text-muted">
         Use this to extend, pause, lower or forgive the loan. Everything unpaid moves to the new terms once the other person accepts. {position.monthInProgress > 0 ? `${showMoney(position.monthInProgress)} of interest for the unfinished month is left out, so choose the first date with that in mind.` : ""}
@@ -41,6 +42,7 @@ export default async function ChangePage() {
       <TermsForm
         action={proposeChangeAction}
         button="Suggest these terms"
+        loan={number}
         start={start}
         seen={null}
         fixed={{ amount, givenOn }}

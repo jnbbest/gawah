@@ -2,7 +2,7 @@
 
 Status: agreed on 2026-12-28 and built. Details settled while building are at the end. Features by stage are in ROADMAP.md.
 
-**In one line:** one copy of the app holds one loan between one lender and one borrower, and neither side can record a payment as settled alone. It never holds or moves money.
+**In one line:** one copy of the app holds the loans between one lender and one borrower, and neither side can record a payment as settled alone. It never holds or moves money.
 
 ## How it works
 1. **Set up:** the lender follows the guide, deploys their own copy and creates the first account with a private setup code, so a stranger can't claim it.
@@ -72,7 +72,7 @@ Status: agreed on 2026-12-28 and built. Details settled while building are at th
 
 **Checks:** tests cover schedules, balance, prepayment, compounding on days 30 and 31, both worked examples above, late confirmations, catching up, month ends, rounding, used or expired links, self-confirmation and access without signing in. Then two phones run a whole loan from invite to final payment.
 
-**Not in Phase 1:** several loans, more users, moving money, automatic messages, floating interest rates.
+**Not in Phase 1:** more users, moving money, automatic messages, floating interest rates.
 
 ## Details settled while building
 - **First monthly date:** 1 to 45 days after the money is given, and that first period counts as one month. Use holiday months to start later.
@@ -92,6 +92,9 @@ Status: agreed on 2026-12-28 and built. Details settled while building are at th
 - **Closing early:** the month in progress is charged in full, unless it started that day.
 - **Late fee:** only for an instalment with planned money unpaid, never for leftover extra interest alone.
 - **Changing terms:** everything unpaid, including late fees, moves to the new terms from the day they are accepted. Interest for the unfinished month is not added. If the money has not been given yet, the day it is given stays the same.
+- **Several loans:** the same two people can have any number of loans, with the same lender and borrower. Each has its own name, terms, payments, late charges and changes. The lender writes the first terms of each. They share one history and one download. A payment that looks the same as one on another loan is questioned.
+- **Calling off a loan:** before it starts, the person who suggested it can withdraw it and the other can decline it. It stays in the history.
+- **Turning an interest-free loan into one with interest:** either person can suggest it and the other must accept. It covers everything still owed. Interest starts on the day of acceptance, however long the answer takes, and the first monthly date is one month later. Nothing is charged for the time before.
 - **Confirmed by mistake:** either person can ask to cancel a confirmed payment, and the other must agree.
 - **Password tries:** 5 wrong tries per device in 15 minutes, and 200 by all unknown devices together. A stranger making that many tries could briefly keep a new phone out. Devices that person has used before are not affected.
 - **Lender locked out:** the setup code can set a new lender password. It is recorded in the history.

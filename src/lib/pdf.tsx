@@ -1,10 +1,11 @@
 import path from "node:path";
 import { Document, Font, Page, renderToBuffer, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { loanName } from "@/components/record-view";
 import { termRows } from "@/components/terms-view";
 import type { Person } from "./accounts";
 import { describe, showTime } from "./describe";
 import { findBrokenEntry, type HistoryEntry } from "./history";
-import { positionOn, type Book } from "./loan/book";
+import { liveBooks, positionOn, type Book } from "./loan/book";
 import { showDay, type Day } from "./loan/dates";
 import { showMoney } from "./loan/money";
 
@@ -19,6 +20,7 @@ const s = StyleSheet.create({
   page: { fontFamily: "Noto", fontSize: 9.5, lineHeight: 1.45, color: "#1d2a26", paddingTop: 44, paddingBottom: 56, paddingHorizontal: 44 },
   h1: { fontSize: 20, lineHeight: 1.3, fontWeight: 600, marginBottom: 4 },
   h2: { fontSize: 12.5, fontWeight: 600, marginTop: 18, marginBottom: 6 },
+  loan: { fontSize: 15, fontWeight: 600, marginTop: 22 },
   muted: { color: "#55635d" },
   row: { flexDirection: "row", borderBottomWidth: 0.5, borderColor: "#d9d6ca", paddingVertical: 4 },
   name: { width: 140, color: "#55635d", paddingRight: 8 },
@@ -63,10 +65,11 @@ const Row = ({ name, value }: { name: string; value: string }) =>
 /** Laying out one very long run of pages gets slower and slower, so the history is split into sections. */
 const PER_SECTION = 75;
 
-const historyRows = (entries: HistoryEntry[]) =>
+const historyRows = (entries: HistoryEntry[], books: Book[]) =>
   entries.flatMap((entry) => {
     const name = readable(entry.actorName);
-    const parts = pieces(describe(entry));
+    const loan = loanName(entry, books);
+    const parts = pieces(`${describe(entry)}${loan ? ` [${loan}]` : ""}`);
     return parts.map((part, index) => (
       <View key={`${entry.seq}-${index}`} style={s.row} wrap={false}>
         <Text style={s.name}>{entry.seq}. {index === 0 ? showTime(entry.at) : "continued"}</Text>
@@ -87,9 +90,49 @@ const Footer = () => (
 
 const STATUS = { waiting: "waiting for an answer", confirmed: "confirmed", rejected: "rejected", withdrawn: "withdrawn", cancelled: "cancelled" };
 
-export async function historyPdf(people: Person[], entries: HistoryEntry[], book: Book, today: Day): Promise<Buffer> {
+/** Where one loan stands, its terms and its payments. */
+function LoanPart({ book, today, several }: { book: Book; today: Day; several: boolean }) {
   const position = positionOn(book, today);
   const terms = position?.terms ?? book.proposal?.terms;
+  const name = readable(book.name);
+  return (
+    <>
+      {(several || name !== `Loan ${book.number}`) && <Text style={[s.loan, fontsFor(name)]} minPresenceAhead={80}>{name}</Text>}
+        {position && (
+          <>
+            <Text style={s.h2} minPresenceAhead={40}>Position on {showDay(today)}</Text>
+            <Row name="Loan still owed" value={position.closed ? "Nothing. The loan is fully paid." : position.terms.givenOn > today ? `Nothing yet. ${showMoney(position.balance)} is to be given on ${showDay(position.terms.givenOn)}.` : showMoney(position.balance)} />
+            {position.fees > 0 && <Row name="Late fees owed" value={showMoney(position.fees)} />}
+            <Row name="Due now" value={showMoney(position.dueNow)} />
+            {position.credit > 0 && <Row name={position.closed ? "Paid beyond what was owed" : "Paid ahead"} value={showMoney(position.credit)} />}
+          </>
+        )}
+        {terms && (
+          <>
+            <Text style={s.h2} minPresenceAhead={40}>{position ? "Agreed terms" : "Suggested terms, not accepted yet"}</Text>
+            {termRows(terms).map(([name, value]) => <Row key={name} name={name} value={value} />)}
+          </>
+        )}
+        {book.loan && [book.loan.terms, ...book.changes.map((c) => c.terms)].slice(0, -1).map((old, index) => (
+          <View key={index}>
+            <Text style={s.h2} minPresenceAhead={40}>{index === 0 ? "First terms, before they were changed" : `Terms from change ${index}, before the next change`}</Text>
+            {termRows(old).map(([name, value]) => <Row key={name} name={name} value={value} />)}
+          </View>
+        ))}
+        {book.payments.length > 0 && (
+          <>
+            <Text style={s.h2} minPresenceAhead={40}>Payments</Text>
+            {book.payments.map((p) => (
+              <Row key={p.seq} name={showDay(p.paidOn)} value={`${showMoney(p.amount)}, ${STATUS[p.status]}, marked by ${p.byName}${p.note ? ` (${p.note})` : ""}`} />
+            ))}
+          </>
+        )}
+    </>
+  );
+}
+
+export async function historyPdf(people: Person[], entries: HistoryEntry[], books: Book[], today: Day): Promise<Buffer> {
+  const live = liveBooks(books);
   const broken = findBrokenEntry(entries);
   const later: HistoryEntry[][] = [];
   for (let from = PER_SECTION; from < entries.length; from += PER_SECTION) later.push(entries.slice(from, from + PER_SECTION));
@@ -101,50 +144,22 @@ export async function historyPdf(people: Person[], entries: HistoryEntry[], book
         <Text style={s.h1}>Loan record</Text>
         <Text style={s.muted}>Downloaded {showTime(new Date())}. {entries.length} history entries.</Text>
 
-        <Text style={s.h2}>People</Text>
+        <Text style={s.h2} minPresenceAhead={40}>People</Text>
         <Row name="Lender" value={nameOf("lender")} />
         <Row name="Borrower" value={nameOf("borrower")} />
 
-        {position && (
-          <>
-            <Text style={s.h2}>Position on {showDay(today)}</Text>
-            <Row name="Loan still owed" value={position.closed ? "Nothing. The loan is fully paid." : position.terms.givenOn > today ? `Nothing yet. ${showMoney(position.balance)} is to be given on ${showDay(position.terms.givenOn)}.` : showMoney(position.balance)} />
-            {position.fees > 0 && <Row name="Late fees owed" value={showMoney(position.fees)} />}
-            <Row name="Due now" value={showMoney(position.dueNow)} />
-            {position.credit > 0 && <Row name={position.closed ? "Paid beyond what was owed" : "Paid ahead"} value={showMoney(position.credit)} />}
-          </>
-        )}
-        {terms && (
-          <>
-            <Text style={s.h2}>{position ? "Agreed terms" : "Suggested terms, not accepted yet"}</Text>
-            {termRows(terms).map(([name, value]) => <Row key={name} name={name} value={value} />)}
-          </>
-        )}
-        {book.loan && [book.loan.terms, ...book.changes.map((c) => c.terms)].slice(0, -1).map((old, index) => (
-          <View key={index}>
-            <Text style={s.h2}>{index === 0 ? "First terms, before they were changed" : `Terms from change ${index}, before the next change`}</Text>
-            {termRows(old).map(([name, value]) => <Row key={name} name={name} value={value} />)}
-          </View>
-        ))}
-        {book.payments.length > 0 && (
-          <>
-            <Text style={s.h2}>Payments</Text>
-            {book.payments.map((p) => (
-              <Row key={p.seq} name={showDay(p.paidOn)} value={`${showMoney(p.amount)}, ${STATUS[p.status]}, marked by ${p.byName}${p.note ? ` (${p.note})` : ""}`} />
-            ))}
-          </>
-        )}
+        {live.map((book) => <LoanPart key={book.number} book={book} today={today} several={live.length > 1} />)}
 
-        <Text style={s.h2}>Full history</Text>
+        <Text style={s.h2} minPresenceAhead={40}>Full history</Text>
         <Text style={s.muted}>
           {broken === null ? "Every entry matched the one before it when this was downloaded." : `Warning: entry ${broken} did not match when this was downloaded.`}
         </Text>
-        {historyRows(entries.slice(0, PER_SECTION))}
+        {historyRows(entries.slice(0, PER_SECTION), books)}
         <Footer />
       </Page>
       {later.map((section) => (
         <Page key={section[0]!.seq} size="A4" style={s.page}>
-          {historyRows(section)}
+          {historyRows(section, books)}
           <Footer />
         </Page>
       ))}

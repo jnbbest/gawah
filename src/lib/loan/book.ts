@@ -27,9 +27,18 @@ export type BookPayment = {
 };
 
 export type Proposal = { seq: number; terms: Terms; byId: string; byName: string };
-export type ChangeProposal = Proposal & { forgive: number; carriedOver: number };
+export type ChangeProposal = Proposal & {
+  forgive: number;
+  carriedOver: number;
+  /** Turns an interest-free loan into one with interest, counted from the day both agree. */
+  convert: boolean;
+};
 
+/** One loan. Two people can have several, each with its own terms, payments and charges. */
 export type Book = {
+  /** 1 for the first loan, 2 for the next, and so on. A number is never used again. */
+  number: number;
+  name: string;
   /** Terms waiting for an answer before the loan starts. */
   proposal: (Proposal & { paid: PastPayment[]; /** The version it replaced, to point out what changed. */ before: { terms: Terms; paid: PastPayment[] } | null }) | null;
   /** Terms both accepted at the start. */
@@ -43,8 +52,34 @@ export type Book = {
   rulesUpTo: Day;
 };
 
-export function openBook(entries: HistoryEntry[]): Book {
-  const book: Book = { proposal: null, loan: null, changeProposal: null, changes: [], payments: [], charged: new Map(), rulesUpTo: "" };
+export const newBook = (number: number): Book => ({
+  number, name: `Loan ${number}`, proposal: null, loan: null, changeProposal: null, changes: [], payments: [], charged: new Map(), rulesUpTo: "",
+});
+
+/** Which loan an entry is about, or null if it is about an account. Entries from before there could be several are about the first. */
+export function loanOf({ action, details }: Pick<HistoryEntry, "action" | "details">): number | null {
+  if (!/^(loan|payment|change|rules)\./.test(action)) return null;
+  return typeof details.loan === "number" ? details.loan : 1;
+}
+
+/** Every loan in order, so that loan 1 is first. */
+export function openBooks(entries: HistoryEntry[]): Book[] {
+  const byLoan = new Map<number, HistoryEntry[]>();
+  for (const entry of entries) {
+    const number = loanOf(entry);
+    if (number === null) continue;
+    const own = byLoan.get(number);
+    if (own) own.push(entry);
+    else byLoan.set(number, [entry]);
+  }
+  return [...byLoan].sort(([a], [b]) => a - b).map(([number, own]) => openBook(number, own));
+}
+
+/** Loans that were suggested or started, without the ones cancelled before they began. */
+export const liveBooks = (books: Book[]): Book[] => books.filter((b) => b.proposal || b.loan);
+
+function openBook(number: number, entries: HistoryEntry[]): Book {
+  const book = newBook(number);
   const update = (seq: unknown, change: Partial<BookPayment>) => {
     const payment = book.payments.find((p) => p.seq === seq);
     if (payment) Object.assign(payment, change);
@@ -56,6 +91,7 @@ export function openBook(entries: HistoryEntry[]): Book {
     const by = { byId: actorId ?? "", byName: actorName };
     switch (action) {
       case "loan.proposed":
+        book.name = d.name || `Loan ${number}`;
         book.proposal = { seq, terms: d.terms, paid: d.paid ?? [], before: book.proposal && { terms: book.proposal.terms, paid: book.proposal.paid }, ...by };
         break;
       case "loan.accepted":
@@ -70,8 +106,11 @@ export function openBook(entries: HistoryEntry[]): Book {
         }
         book.proposal = null;
         break;
+      case "loan.dropped":
+        book.proposal = null;
+        break;
       case "change.proposed":
-        book.changeProposal = { seq, terms: d.terms, forgive: d.forgive, carriedOver: d.carriedOver, ...by };
+        book.changeProposal = { seq, terms: d.terms, forgive: d.forgive, carriedOver: d.carriedOver, convert: d.convert === true, ...by };
         break;
       case "change.accepted":
         book.changes.push({ seq, on: d.on ?? d.terms.givenOn, terms: d.terms, forgive: d.forgive });
@@ -114,6 +153,10 @@ export function openBook(entries: HistoryEntry[]): Book {
   }
   return book;
 }
+
+/** The new terms as they would be if accepted on this day. */
+export const termsIfAccepted = (change: ChangeProposal, on: Day): Terms =>
+  change.convert ? { ...change.terms, givenOn: on, firstDueOn: addMonths(on, 1) } : change.terms;
 
 /** The loan's position on a day, or null before both people have agreed. */
 export function positionOn(book: Book, day: Day, extra: Payment[] = []): Snapshot | null {

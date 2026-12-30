@@ -7,9 +7,10 @@ import { ActionForm } from "./action-form";
 
 type Answer = "confirm" | "reject" | "withdraw" | "ask_cancel" | "agree_cancel" | "refuse_cancel";
 
-function AnswerForm(props: { payment: number; answer: Answer; button: string; look?: "main" | "second" | "link"; why?: string }) {
+function AnswerForm(props: { loan: number; payment: number; answer: Answer; button: string; look?: "main" | "second" | "link"; why?: string }) {
   return (
     <ActionForm action={answerPaymentAction} button={props.button} look={props.look} className="mt-3 space-y-3">
+      <input type="hidden" name="loan" value={props.loan} />
       <input type="hidden" name="payment" value={props.payment} />
       <input type="hidden" name="answer" value={props.answer} />
       {props.why && (
@@ -25,7 +26,7 @@ function AnswerForm(props: { payment: number; answer: Answer; button: string; lo
 const title = (p: BookPayment) => `${showMoney(p.amount)} paid on ${showDay(p.paidOn)}`;
 
 /** Payments that need an answer, with the buttons this person is allowed to use. */
-export function OpenPayments({ payments, all, me, other, prepayCharge }: { payments: BookPayment[]; all: BookPayment[]; me: string; other: string; prepayCharge: number }) {
+export function OpenPayments({ loan, payments, all, me, other, prepayCharge }: { loan: number; payments: BookPayment[]; /** Payments of every loan. Those of another loan say which. */ all: (BookPayment & { loan?: string })[]; me: string; other: string; prepayCharge: number }) {
   return payments.map((p) => {
     const same = p.status === "waiting" && all.find((q) => q.seq !== p.seq && (q.status === "waiting" || q.status === "confirmed") && looksLikeSame(p, q));
     const mine = p.byId === me;
@@ -33,26 +34,26 @@ export function OpenPayments({ payments, all, me, other, prepayCharge }: { payme
       <article key={p.seq} className="mt-4 rounded-lg border border-line bg-white px-4 py-4">
         <h3 className="font-semibold">{title(p)}</h3>
         {p.kind === "prepayment" && <p className="text-sm text-muted">Anything beyond what is due lowers the loan{prepayCharge > 0 ? `, less the agreed ${showPercent(prepayCharge)} charge for paying early` : ""}.</p>}
-        {same && <p className="mt-2 font-medium text-alert">Check this is not the same money twice: {title(same)} is already recorded, marked by {same.byName}.</p>}
+        {same && <p className="mt-2 font-medium text-alert">Check this is not the same money twice: {title(same)} is already recorded{same.loan ? ` on ${same.loan}` : ""}, marked by {same.byName}.</p>}
         {p.note && <p className="mt-1 break-words">“{p.note}”</p>}
         {p.cancelAskedBy ? (
           <>
             <p className="mt-2 text-muted">{p.cancelAskedBy === me ? `You asked ${other}` : `${other} asked`} to cancel this confirmed payment: “{p.cancelReason}”</p>
-            {p.cancelAskedBy !== me && <AnswerForm payment={p.seq} answer="agree_cancel" button="Agree to cancel it" />}
-            <AnswerForm payment={p.seq} answer="refuse_cancel" button="Keep the payment" look="second" />
+            {p.cancelAskedBy !== me && <AnswerForm loan={loan} payment={p.seq} answer="agree_cancel" button="Agree to cancel it" />}
+            <AnswerForm loan={loan} payment={p.seq} answer="refuse_cancel" button="Keep the payment" look="second" />
           </>
         ) : mine ? (
           <>
             <p className="mt-2 text-muted">Waiting for {other} to confirm. The balance has not changed yet.</p>
-            <AnswerForm payment={p.seq} answer="withdraw" button="Withdraw it" look="link" />
+            <AnswerForm loan={loan} payment={p.seq} answer="withdraw" button="Withdraw it" look="link" />
           </>
         ) : (
           <>
             <p className="mt-2 text-muted">{p.byName} marked this. Confirm only if it matches what really happened.</p>
-            <AnswerForm payment={p.seq} answer="confirm" button="Confirm payment" />
+            <AnswerForm loan={loan} payment={p.seq} answer="confirm" button="Confirm payment" />
             <details className="mt-3">
               <summary className="text-link">Something is wrong</summary>
-              <AnswerForm payment={p.seq} answer="reject" button="Reject payment" look="second" why="What is wrong?" />
+              <AnswerForm loan={loan} payment={p.seq} answer="reject" button="Reject payment" look="second" why="What is wrong?" />
             </details>
           </>
         )}
@@ -61,9 +62,10 @@ export function OpenPayments({ payments, all, me, other, prepayCharge }: { payme
   });
 }
 
-export function MarkPayment({ today, suggested, toClose, closingCharge, prepayCharge, lender }: { today: string; suggested: number; toClose: number; closingCharge: number; prepayCharge: number; lender: boolean }) {
+export function MarkPayment({ loan, today, suggested, toClose, closingCharge, prepayCharge, lender }: { loan: number; today: string; suggested: number; toClose: number; closingCharge: number; prepayCharge: number; lender: boolean }) {
   return (
     <ActionForm action={markPaymentAction} button="Mark payment">
+      <input type="hidden" name="loan" value={loan} />
       <label className="block font-medium">
         Amount (₹)
         <input className="field" name="amount" inputMode="decimal" defaultValue={suggested ? String(suggested / 100) : ""} required />
@@ -96,7 +98,7 @@ const STATUS: Record<BookPayment["status"], string> = {
   waiting: "Waiting", confirmed: "Confirmed", rejected: "Rejected", withdrawn: "Withdrawn", cancelled: "Cancelled",
 };
 
-export function PaymentList({ payments, lastChange }: { payments: BookPayment[]; lastChange: number }) {
+export function PaymentList({ loan, payments, lastChange }: { loan: number; payments: BookPayment[]; lastChange: number }) {
   if (payments.length === 0) return <p className="mt-2 text-muted">No payments yet.</p>;
   return (
     <ul className="mt-3 divide-y divide-line border-y border-line">
@@ -110,7 +112,7 @@ export function PaymentList({ payments, lastChange }: { payments: BookPayment[];
           {p.status === "confirmed" && !p.cancelAskedBy && p.seq > lastChange && (
             <details>
               <summary className="cursor-pointer text-sm text-muted underline underline-offset-4">Confirmed by mistake?</summary>
-              <AnswerForm payment={p.seq} answer="ask_cancel" button="Ask to cancel it" look="second" why="Why should it be cancelled?" />
+              <AnswerForm loan={loan} payment={p.seq} answer="ask_cancel" button="Ask to cancel it" look="second" why="Why should it be cancelled?" />
             </details>
           )}
         </li>

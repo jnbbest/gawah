@@ -8,6 +8,8 @@ Each pair hosts their own copy. Gawah records what both people agreed and did. I
 
 - The lender writes the terms: EMI, interest only or one payment at the end, with interest or without
 - The borrower joins with a one-time link, then accepts or suggests changes
+- Keep several loans between the same two people, each with its own terms
+- Turn an unpaid interest-free loan into one with interest, from the day you both agree
 - One person marks a payment and the other confirms it
 - Missed payments follow the grace period, compounding and late fee you agreed
 - Pay early, close early, or change the terms together

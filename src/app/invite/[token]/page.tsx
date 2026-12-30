@@ -8,7 +8,7 @@ import { MissedExample, PlanSummary, TermsList } from "@/components/terms-view";
 import { getDb } from "@/db/client";
 import { readHistory } from "@/lib/history";
 import { peekLink } from "@/lib/links";
-import { openBook } from "@/lib/loan/book";
+import { openBooks } from "@/lib/loan/book";
 import { todayInIndia } from "@/lib/loan/dates";
 import { previewPlan } from "@/lib/loan/engine";
 import { currentPerson } from "@/lib/request";
@@ -19,9 +19,9 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
   const { token } = await params;
   const db = await getDb();
   const link = await peekLink(db, "invite", token);
-  const proposal = link && openBook(await readHistory(db)).proposal;
+  const suggested = link ? openBooks(await readHistory(db)).flatMap(({ name, number, proposal }) => (proposal ? [{ name, number, proposal }] : [])) : [];
 
-  if (!link || !proposal) {
+  if (!link || suggested.length === 0) {
     return (
       <>
         <h1>This link no longer works</h1>
@@ -39,18 +39,25 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
     );
   }
 
-  const rows = previewPlan(proposal.terms);
   return (
     <>
-      <h1>{link.madeBy} wants to agree a loan with you</h1>
+      <h1>{link.madeBy} wants to agree {suggested.length === 1 ? "a loan" : `${suggested.length} loans`} with you</h1>
       <p className="mt-2 text-muted">Gawah keeps one record you can both see. These are the suggested terms.</p>
-      <PlanSummary rows={rows} terms={proposal.terms} />
-      <TermsList terms={proposal.terms} />
-      <MissedExample rows={rows} terms={proposal.terms} />
-      <PastSummary terms={proposal.terms} paid={proposal.paid} today={todayInIndia()} />
+      {suggested.map(({ name, number, proposal: { terms, paid } }) => {
+        const rows = previewPlan(terms);
+        return (
+          <section key={number} className={suggested.length > 1 ? "mt-8" : ""}>
+            {suggested.length > 1 && <h2 className="break-words">{name}</h2>}
+            <PlanSummary rows={rows} terms={terms} />
+            <TermsList terms={terms} />
+            <MissedExample rows={rows} terms={terms} />
+            <PastSummary terms={terms} paid={paid} today={todayInIndia()} />
+          </section>
+        );
+      })}
       <section className="mt-10">
         <h2>Join as the borrower</h2>
-        <p className="mt-1 text-muted">Joining does not accept the loan. You can accept or suggest changes next.</p>
+        <p className="mt-1 text-muted">Joining does not accept anything. You can accept or suggest changes next.</p>
         <ActionForm action={joinAction.bind(null, token)} button="Join and continue" busy="Joining…">
           <NameField />
           <NewPasswordField label="Choose a password" />
