@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { NewPasswordField, SetupCodeField } from "@/components/account-fields";
 import { ActionForm } from "@/components/action-form";
 import { WakeDatabase } from "@/components/wake-database";
-import { recoverAction } from "../actions";
+import { recoverAction } from "@/app/actions";
 
 export const metadata: Metadata = { title: "Recover the lender account" };
 

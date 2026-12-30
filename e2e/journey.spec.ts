@@ -350,6 +350,8 @@ test("two people run a whole loan, from setup to the last rupee", async ({ brows
 });
 
 test("strangers see nothing", async ({ page, request }) => {
+  await page.goto("/sign-in");
+  await expect(page.getByRole("link", { name: "Try the demo" })).toHaveAttribute("href", "/demo");
   expect((await request.get("/favicon.ico")).headers()["content-type"]).toContain("image/svg+xml");
   for (const path of ["/", "/loan/1", "/loan/1/terms", "/loan/1/change", "/loan/1/convert"]) {
     await page.goto(path);

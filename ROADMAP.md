@@ -66,7 +66,8 @@ Each stage ends with something that works and can be checked.
 **Done when:** someone who isn't a developer deploys their own copy using only the guide, then two people finish a whole test loan on it.
 
 ### Stage 1.6: Website
-- [x] Separate one-page site: what Gawah is, how it works, its limits, and links to the repo and guide
+- [x] One page at `/welcome`: what Gawah is, how it works, its limits, and links to the demo, repo and guide
+- [x] Public demo at `/demo` with a made-up loan, kept only in the visitor's browser
 
 **Done when:** it is live and every link works. Built last.
 
@@ -123,7 +124,7 @@ Versions were the latest on npm on 2026-12-28. `package-lock.json` holds the exa
 - **WhatsApp:** an ordinary `wa.me` link. No WhatsApp account, API or fee.
 - **Tests:** Vitest 5.1 for loan sums and rules, Playwright 1.66 for full two-person journeys.
 - **Automatic checks:** GitHub Actions runs the tests on every change.
-- **Hosting:** Vercel. The Phase 1 website is a plain static page, deployed separately.
+- **Hosting:** Vercel. The website is the `/welcome` page of the app.
 
 ### Hosting costs and limits
 Checked on 2026-12-28. One loan should fit comfortably in the free plans.

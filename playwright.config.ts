@@ -14,5 +14,9 @@ export default defineConfig({
     actionTimeout: 15_000,
     trace: "retain-on-failure",
   },
-  webServer: { command: "node e2e/server.mjs", url: "http://localhost:3123/sign-in", timeout: 60_000 },
+  webServer: [
+    { command: "node e2e/server.mjs", url: "http://localhost:3123/sign-in", timeout: 60_000 },
+    // The same app with no database at all, to prove that the demo and the website need none.
+    { command: "node node_modules/next/dist/bin/next start -p 3124", url: "http://localhost:3124/demo", timeout: 60_000, env: { DATABASE_URL: "", SETUP_CODE: "" } },
+  ],
 });

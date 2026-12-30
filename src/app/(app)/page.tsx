@@ -2,17 +2,19 @@ import Link from "next/link";
 import { ActionForm } from "@/components/action-form";
 import { LinkMaker } from "@/components/link-maker";
 import { LoanList } from "@/components/loan-list";
+import { loanActions } from "@/app/loan-actions";
 import { LoanView } from "@/components/loan-view";
 import { Downloads, History } from "@/components/record-view";
 import { getDb } from "@/db/client";
 import { bothPeople } from "@/lib/accounts";
 import { needsDownload } from "@/lib/download";
+import { findBrokenEntry } from "@/lib/history";
 import { hasWaitingReset } from "@/lib/links";
 import { openLoans } from "@/lib/loan/actions";
 import { liveBooks } from "@/lib/loan/book";
 import { todayInIndia } from "@/lib/loan/dates";
 import { requirePerson, siteAddress } from "@/lib/request";
-import { cancelResetAction, resetLinkAction, signOutAction } from "./actions";
+import { cancelResetAction, resetLinkAction, signOutAction } from "@/app/actions";
 
 export default async function HomePage() {
   const me = await requirePerson();
@@ -44,7 +46,7 @@ export default async function HomePage() {
           ) : <p className="mt-2 text-muted">There is no loan yet. {other?.name} writes the first terms, and you will see them here.</p>}
         </>
       ) : live.length === 1 ? (
-        <LoanView me={me} other={other} book={only} books={live} today={today} site={await siteAddress()} />
+        <LoanView me={me} other={other} book={only} books={live} today={today} site={await siteAddress()} actions={loanActions} />
       ) : <LoanList me={me} other={other} books={live} today={today} />}
       {only && me.role === "lender" && (
         <section className="mt-10">
@@ -54,7 +56,7 @@ export default async function HomePage() {
         </section>
       )}
       <Downloads ask={await needsDownload(db, me, entries)} />
-      <History entries={entries} books={books} />
+      <History broken={findBrokenEntry(entries)} entries={entries} books={books} />
       <section className="mt-12">
         <h2>Account</h2>
         <p className="mt-1 text-muted">Signed in as {me.name}, the {me.role}.</p>

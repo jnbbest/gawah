@@ -76,7 +76,7 @@ Status: agreed on 2026-12-28 and built. Details settled while building are at th
 3. Marking and confirming payments, prepayment, early closure, balance and downloads.
 4. Compounding of missed interest, late fees, password resets and the WhatsApp button.
 5. Check Indian rules on private loans with interest, including state money-lending laws and any limits on compound interest, and put a plain notice in the app and guide. Then the setup guide, tested by deploying a fresh copy from it alone.
-6. The separate one-page website, last: what Gawah is, how it works, and links to the repo and guide.
+6. The one-page website at `/welcome`, last: what Gawah is, how it works, and links to the repo and guide. Beside it, a public demo at `/demo` with a made-up loan that never touches the database.
 
 **Checks:** tests cover schedules, balance, prepayment, compounding on days 30 and 31, both worked examples above, late confirmations, catching up, month ends, rounding, used or expired links, self-confirmation and access without signing in. Then two phones run a whole loan from invite to final payment.
 

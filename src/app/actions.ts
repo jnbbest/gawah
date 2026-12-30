@@ -4,26 +4,20 @@ import { redirect } from "next/navigation";
 import { getDb } from "@/db/client";
 import { createLender, signIn, signOut, type Person, type Result } from "@/lib/accounts";
 import { acceptInvite, cancelReset, createInvite, createReset, recoverLender, useReset, type LinkResult } from "@/lib/links";
-import { acceptTerms, answerChange, answerPayment, dropTerms, markPayment, openLoans, proposeChange, proposeTerms, startsOn, type Outcome } from "@/lib/loan/actions";
+import { acceptTerms, answerChange, answerPayment, dropTerms, markPayment, openLoans, proposeChange, proposeTerms } from "@/lib/loan/actions";
 import { positionOn } from "@/lib/loan/book";
 import { todayInIndia } from "@/lib/loan/dates";
+import { startsOn, type Outcome } from "@/lib/loan/decide";
 import { amountCarriedOver } from "@/lib/loan/engine";
 import { readTermsForm } from "@/lib/loan/form";
 import { readPast } from "@/lib/loan/past";
-import { readMoney } from "@/lib/loan/money";
+import { entryNumber, readAnswer, readPayment, text } from "@/lib/loan/payment-form";
 import { clearSessionCookie, currentPerson, sessionToken, setSessionCookie, siteAddress, visitorKey } from "@/lib/request";
 
 export type FormState = { error: string; ask?: string } | null;
 export type LinkState = { url: string } | { error: string } | null;
 
 const UNREACHABLE = "Gawah could not reach its records. Please try again in a moment.";
-
-const text = (form: FormData, key: string) => {
-  const value = form.get(key);
-  return typeof value === "string" ? value : "";
-};
-// Payments listed when the loan started have numbers such as 7.012.
-const entryNumber = (form: FormData, key: string) => (/^\d{1,9}(\.\d{1,3})?$/.test(text(form, key)) ? Number(text(form, key)) : -1);
 
 const loanNumber = (form: FormData) => (/^\d{1,6}$/.test(text(form, "loan")) ? Number(text(form, "loan")) : -1);
 /** The page of the loan the form was about. It leads to the front page if there is only one loan. */
@@ -140,20 +134,15 @@ export async function dropTermsAction(_: FormState, form: FormData): Promise<For
 }
 
 export async function markPaymentAction(_: FormState, form: FormData): Promise<FormState> {
-  const amount = readMoney(text(form, "amount"));
-  if (amount === null) return { error: "Enter the amount, for example 5000." };
-  const what = text(form, "for");
-  const kind = what === "lower" ? "prepayment" : "instalment";
-  const month = kind === "instalment" && what ? what : null;
-  return change(async (person) => markPayment(await getDb(), person, loanNumber(form), { amount, kind, month, paidOn: text(form, "paidOn"), note: text(form, "note") }, undefined, text(form, "sure") === "on"), loanPage(form));
+  const read = readPayment(form);
+  if (!read.ok) return { error: read.error };
+  return change(async (person) => markPayment(await getDb(), person, loanNumber(form), read.payment, undefined, read.sure), loanPage(form));
 }
 
-const ANSWERS = ["confirm", "reject", "withdraw", "ask_cancel", "agree_cancel", "refuse_cancel"] as const;
-
 export async function answerPaymentAction(_: FormState, form: FormData): Promise<FormState> {
-  const answer = ANSWERS.find((a) => a === text(form, "answer"));
-  if (!answer) return { error: "Please choose an answer." };
-  return change(async (person) => answerPayment(await getDb(), person, loanNumber(form), entryNumber(form, "payment"), answer, text(form, "reason")), loanPage(form));
+  const read = readAnswer(form);
+  if (!read.ok) return { error: read.error };
+  return change(async (person) => answerPayment(await getDb(), person, loanNumber(form), read.seq, read.answer, read.reason), loanPage(form));
 }
 
 export async function proposeChangeAction(_: FormState, form: FormData): Promise<FormState> {

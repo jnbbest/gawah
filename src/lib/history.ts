@@ -8,9 +8,6 @@ export type Actor = { id: string | null; name: string };
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 export type Details = { [key: string]: Json };
 
-/** Used when the agreed rules, not a person, change the balance. */
-export const RULES: Actor = { id: null, name: "Agreed rules" };
-
 const FIRST = "0".repeat(64);
 const HISTORY_LOCK = 471_001;
 

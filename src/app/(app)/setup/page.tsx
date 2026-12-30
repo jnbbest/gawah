@@ -3,7 +3,7 @@ import Link from "next/link";
 import { NameField, NewPasswordField, SetupCodeField } from "@/components/account-fields";
 import { ActionForm } from "@/components/action-form";
 import { WakeDatabase } from "@/components/wake-database";
-import { setupAction } from "../actions";
+import { setupAction } from "@/app/actions";
 
 export const metadata: Metadata = { title: "Set up" };
 

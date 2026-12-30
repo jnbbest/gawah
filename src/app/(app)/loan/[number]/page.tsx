@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { loanActions } from "@/app/loan-actions";
 import { LoanView } from "@/components/loan-view";
 import { Downloads, History } from "@/components/record-view";
 import { getDb } from "@/db/client";
 import { bothPeople } from "@/lib/accounts";
 import { needsDownload } from "@/lib/download";
+import { findBrokenEntry } from "@/lib/history";
 import { openLoans } from "@/lib/loan/actions";
 import { liveBooks } from "@/lib/loan/book";
 import { todayInIndia } from "@/lib/loan/dates";
@@ -28,9 +30,9 @@ export default async function LoanPage({ params }: { params: Promise<{ number: s
   return (
     <>
       <Link className="text-link mb-6 inline-block" href="/">All loans</Link>
-      <LoanView me={me} other={me.role === "lender" ? people.borrower : people.lender} book={book} books={live} today={today} site={await siteAddress()} />
+      <LoanView me={me} other={me.role === "lender" ? people.borrower : people.lender} book={book} books={live} today={today} site={await siteAddress()} actions={loanActions} />
       <Downloads ask={await needsDownload(db, me, entries)} />
-      <History entries={entries} books={books} only={number} />
+      <History broken={findBrokenEntry(entries)} entries={entries} books={books} only={number} />
     </>
   );
 }

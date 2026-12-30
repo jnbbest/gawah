@@ -1,5 +1,5 @@
 import { describe, showTime } from "@/lib/describe";
-import { findBrokenEntry, type HistoryEntry } from "@/lib/history";
+import type { HistoryEntry } from "@/lib/history";
 import { loanOf, type Book } from "@/lib/loan/book";
 
 /** The loan's name for an entry, once there is more than one loan to tell apart. */
@@ -23,9 +23,11 @@ export function Downloads({ ask }: { ask: boolean }) {
   );
 }
 
-/** With `only`, shows one loan's entries. The check always covers the whole history. */
-export function History({ entries, books, only }: { entries: HistoryEntry[]; books: Book[]; only?: number }) {
-  const broken = findBrokenEntry(entries);
+/**
+ * With `only`, shows one loan's entries. `broken` is the first entry that does not fit the one
+ * before it, checked over the whole history. The demo has nothing to check and shows its own `note`.
+ */
+export function History({ entries, books, only, broken = null, note }: { entries: HistoryEntry[]; books: Book[]; only?: number; broken?: number | null; note?: string }) {
   const newest = entries.filter((e) => only === undefined || loanOf(e) === only).toReversed();
   const row = (entry: HistoryEntry) => (
     <li key={entry.seq} className="py-3">
@@ -38,7 +40,7 @@ export function History({ entries, books, only }: { entries: HistoryEntry[]; boo
       <h2>{only === undefined ? "History" : "History of this loan"}</h2>
       <p className={broken === null ? "mt-1 text-sm text-muted" : "notice mt-2"}>
         {broken === null
-          ? "Nothing here can be edited or deleted in Gawah. Every entry matches the one before it."
+          ? note ?? "Nothing here can be edited or deleted in Gawah. Every entry matches the one before it."
           : `Entry ${broken} does not match. The records may have been changed outside Gawah. Compare them with your last download.`}
       </p>
       <ol className="mt-3 divide-y divide-line border-y border-line">{newest.slice(0, 8).map(row)}</ol>

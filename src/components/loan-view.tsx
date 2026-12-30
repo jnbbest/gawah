@@ -1,13 +1,13 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { acceptTermsAction, answerChangeAction, dropTermsAction, inviteLinkAction } from "@/app/actions";
+import type { LinkState } from "@/app/actions";
 import type { Person } from "@/lib/accounts";
-import { canConvert } from "@/lib/loan/actions";
 import { costOfWaiting, positionOn, termsIfAccepted, type Book, type ChangeProposal } from "@/lib/loan/book";
 import { showDay, todayInIndia } from "@/lib/loan/dates";
+import { canConvert } from "@/lib/loan/decide";
 import { previewPlan, unpaidOn, type Snapshot } from "@/lib/loan/engine";
 import { showMoney, showPercent } from "@/lib/loan/money";
-import { ActionForm } from "./action-form";
+import { ActionForm, type FormAction } from "./action-form";
 import { LinkMaker } from "./link-maker";
 import { MissedMonths, PastSummary } from "./past-view";
 import { MarkPayment, OpenPayments, PaymentList } from "./payments";
@@ -15,8 +15,20 @@ import { MissedExample, PlanSummary, PlanTable, TermsList } from "./terms-view";
 
 const hasName = (book: Book) => book.name !== `Loan ${book.number}`;
 
+export type LoanActions = {
+  mark: FormAction;
+  answer: FormAction;
+  acceptTerms: FormAction;
+  dropTerms: FormAction;
+  answerChange: FormAction;
+  invite: () => Promise<LinkState>;
+};
+
+/** Without `site`, as in the demo, there is nothing to link to: no messages and no pages for changing terms. */
+type Shown = { me: Person; book: Book; books: Book[]; today: string; site?: string; actions: LoanActions };
+
 /** One loan with everything the two people can do to it. */
-export function LoanView(props: { me: Person; other?: Person; book: Book; books: Book[]; today: string; site: string }) {
+export function LoanView(props: Shown & { other?: Person }) {
   const { book, books, today, other } = props;
   const position = positionOn(book, today);
   return (
@@ -28,7 +40,7 @@ export function LoanView(props: { me: Person; other?: Person; book: Book; books:
 }
 
 /** Everything before the loan starts. */
-function Agreement({ me, other, book, today }: { me: Person; other?: Person; book: Book; today: string }) {
+function Agreement({ me, other, book, today, actions }: Shown & { other?: Person }) {
   const { proposal } = book;
   if (!proposal) return null;
   const mine = proposal.byId === me.id;
@@ -43,7 +55,7 @@ function Agreement({ me, other, book, today }: { me: Person; other?: Person; boo
       </p>
       {mine && !other && (
         <LinkMaker
-          action={inviteLinkAction}
+          action={actions.invite}
           button="Make an invite link"
           message="I've written down the terms of our loan in Gawah. Please read them and join with this private link. It works once, for 7 days:"
           note="Send it only to the borrower. It works once and expires after 7 days. Making another link replaces this one."
@@ -58,7 +70,7 @@ function Agreement({ me, other, book, today }: { me: Person; other?: Person; boo
         <PlanTable rows={rows} />
       </details>
       {!mine && (
-        <ActionForm action={acceptTermsAction} button="Accept and start the loan">
+        <ActionForm action={actions.acceptTerms} button="Accept and start the loan">
           <input type="hidden" name="loan" value={book.number} />
           <input type="hidden" name="proposal" value={proposal.seq} />
           <label className="flex gap-3">
@@ -71,7 +83,7 @@ function Agreement({ me, other, book, today }: { me: Person; other?: Person; boo
       <details className="mt-4">
         <summary className="text-link">{mine ? "Withdraw this loan" : "Decline this loan"}</summary>
         <p className="mt-2 text-muted">The loan will not start. The suggestion stays in the history.</p>
-        <ActionForm action={dropTermsAction} button={mine ? "Withdraw it" : "Decline it"} look="second" className="mt-3 space-y-3">
+        <ActionForm action={actions.dropTerms} button={mine ? "Withdraw it" : "Decline it"} look="second" className="mt-3 space-y-3">
           <input type="hidden" name="loan" value={book.number} />
           <input type="hidden" name="proposal" value={proposal.seq} />
         </ActionForm>
@@ -80,8 +92,8 @@ function Agreement({ me, other, book, today }: { me: Person; other?: Person; boo
   );
 }
 
-function RunningLoan(props: { me: Person; other: Person; book: Book; books: Book[]; position: Snapshot; today: string; site: string }) {
-  const { me, other, book, books, position, today, site } = props;
+function RunningLoan(props: Shown & { other: Person; position: Snapshot }) {
+  const { me, other, book, books, position, today, site, actions } = props;
   const convertible = canConvert(book, today);
   const elsewhere = books.filter((b) => b !== book).flatMap((b) => b.payments.map((p) => ({ ...p, loan: b.name })));
   const open = book.payments.filter((p) => p.status === "waiting" || p.cancelAskedBy);
@@ -117,27 +129,27 @@ function RunningLoan(props: { me: Person; other: Person; book: Book; books: Book
         </dl>
       )}
 
-      <LateNotice book={book} position={position} today={today} waiting={open.some((p) => p.status === "waiting")} />
-      {book.changeProposal && <ChangeRequest loan={book.number} today={today} change={book.changeProposal} me={me} other={other} leftOut={position.monthInProgress} now={position.terms} />}
+      <LateNotice linked={Boolean(site)} book={book} position={position} today={today} waiting={open.some((p) => p.status === "waiting")} />
+      {book.changeProposal && <ChangeRequest act={actions.answerChange} loan={book.number} today={today} change={book.changeProposal} me={me} other={other} leftOut={position.monthInProgress} now={position.terms} />}
       {open.length > 0 && (
         <Section title={open.length === 1 ? "1 payment needs an answer" : `${open.length} payments need an answer`}>
-          <OpenPayments loan={book.number} payments={open} all={[...book.payments, ...elsewhere]} prepayCharge={position.terms.prepayCharge} me={me.id} other={other.name} />
+          <OpenPayments act={actions.answer} loan={book.number} payments={open} all={[...book.payments, ...elsewhere]} prepayCharge={position.terms.prepayCharge} me={me.id} other={other.name} />
         </Section>
       )}
 
       {!position.closed && !notGiven && !book.changeProposal && (
         <Section title="Mark a payment">
-          <MarkPayment loan={book.number} today={today} suggested={position.dueNow || nextAmount} position={position} lender={me.role === "lender"} />
+          <MarkPayment act={actions.mark} loan={book.number} today={today} suggested={position.dueNow || nextAmount} position={position} lender={me.role === "lender"} />
         </Section>
       )}
-      {!position.closed && (
+      {site && !position.closed && (
         <a className="button-second mt-4" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(reminder(me, other, book, position, site, books.length > 1))}`}>
           {me.role === "lender" ? "Remind on WhatsApp" : "Message on WhatsApp"}
         </a>
       )}
 
       <Section title="Payments">
-        <PaymentList loan={book.number} payments={book.payments} lastChange={book.changes.at(-1)?.seq ?? 0} />
+        <PaymentList act={actions.answer} loan={book.number} payments={book.payments} lastChange={book.changes.at(-1)?.seq ?? 0} />
       </Section>
       {!position.closed && position.dues.some((d) => d.isLate && d.dueOn >= position.terms.firstDueOn && d.missedPrincipal + d.missedInterest > 0) && (
         <Section title="Missed months">
@@ -160,8 +172,8 @@ function RunningLoan(props: { me: Person; other: Person; book: Book; books: Book
             <TermsList terms={terms} />
           </details>
         ))}
-        {!position.closed && !book.changeProposal && <Link className="text-link" href={`/loan/${book.number}/change`}>Suggest a change of terms</Link>}
-        {convertible && !position.pastEnd && <p className="mt-2"><Link className="text-link" href={`/loan/${book.number}/convert`}>Turn it into a loan with interest</Link></p>}
+        {site && !position.closed && !book.changeProposal && <Link className="text-link" href={`/loan/${book.number}/change`}>Suggest a change of terms</Link>}
+        {site && convertible && !position.pastEnd && <p className="mt-2"><Link className="text-link" href={`/loan/${book.number}/convert`}>Turn it into a loan with interest</Link></p>}
       </Section>
     </>
   );
@@ -171,7 +183,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return <section className="mt-10"><h2>{title}</h2>{children}</section>;
 }
 
-function LateNotice({ book, position, today, waiting }: { book: Book; position: Snapshot; today: string; waiting: boolean }) {
+function LateNotice({ linked, book, position, today, waiting }: { linked: boolean; book: Book; position: Snapshot; today: string; waiting: boolean }) {
   const { terms } = position;
   const inGrace = position.dues.filter((d) => !d.isLate && !d.settledOn && unpaidOn(d) > 0 && d.dueOn < today);
   if (position.late === 0 && inGrace.length === 0) return null;
@@ -190,7 +202,7 @@ function LateNotice({ book, position, today, waiting }: { book: Book; position: 
           </p>
         );
       })}
-      {position.pastEnd && canConvert(book, today) && (
+      {linked && position.pastEnd && canConvert(book, today) && (
         <p>You can also agree to <Link className="text-link" href={`/loan/${book.number}/convert`}>turn it into a loan with interest</Link>, counted from the day you both agree.</p>
       )}
       {waiting && <p>A payment is waiting for an answer. If it is confirmed, these amounts are worked out again from the date it was paid.</p>}
@@ -198,13 +210,13 @@ function LateNotice({ book, position, today, waiting }: { book: Book; position: 
   );
 }
 
-function ChangeRequest({ loan, today, change, me, other, leftOut, now }: { loan: number; today: string; change: ChangeProposal; me: Person; other: Person; leftOut: number; now: Snapshot["terms"] }) {
+function ChangeRequest({ act, loan, today, change, me, other, leftOut, now }: { act: FormAction; loan: number; today: string; change: ChangeProposal; me: Person; other: Person; leftOut: number; now: Snapshot["terms"] }) {
   const mine = change.byId === me.id;
   const terms = termsIfAccepted(change, today);
   const rows = terms.amount > 0 ? previewPlan(terms) : [];
   const what = change.convert ? "a loan with interest" : "new terms";
   const answer = (value: string, button: string, look: "main" | "second") => (
-    <ActionForm action={answerChangeAction} button={button} look={look} className="mt-3 space-y-3">
+    <ActionForm action={act} button={button} look={look} className="mt-3 space-y-3">
       <input type="hidden" name="loan" value={loan} />
       <input type="hidden" name="proposal" value={change.seq} />
       <input type="hidden" name="answer" value={value} />

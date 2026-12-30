@@ -18,6 +18,8 @@ Each pair hosts their own copy. Gawah records what both people agreed and did. I
 
 **Status:** Phase 1 is complete but new. Try it with a made-up loan first. [PLAN.md](PLAN.md) has the exact loan rules and [ROADMAP.md](ROADMAP.md) what may come next.
 
+**Just looking?** Open `/demo` on any copy. No account is needed.
+
 **Want your own copy?** Follow the [setup guide](SETUP.md).
 
 ## Run it on your computer
@@ -41,13 +43,14 @@ You need Node.js 22 or newer. No database account is needed: data is kept in the
 
 Follow [SETUP.md](SETUP.md). Gawah is made for Vercel with a Neon Postgres database, and needs `DATABASE_URL` and `SETUP_CODE`. Tables are created or updated during each deployment.
 
-The project website is the `website` folder. It is a plain page with no build step, deployed as its own Vercel project.
+Every copy also has two public pages that never use the database: `/welcome`, which explains Gawah, and `/demo`, a made-up loan kept only in the visitor's browser.
 
 ## How the code is laid out
 
 - `src/lib/loan/engine.ts` does every loan sum and knows nothing about the database or screens
 - `src/lib/loan/book.ts` reads the history and works out where the loan stands. There is no separate payments table that could disagree with it
-- `src/lib/loan/actions.ts` decides who may do what
+- `src/lib/loan/decide.ts` and `src/lib/loan/actions.ts` decide who may do what
+- `src/lib/demo.ts` is the made-up loan behind `/demo`, using the same rules
 - `src/lib/history.ts` adds entries, each linked to the one before
 
 ## Known limits
